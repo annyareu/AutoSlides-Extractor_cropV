@@ -163,7 +163,7 @@ QWidget* PdfMakerDialog::createVideoPage()
         {{"Original", 0}, {"1080p", 1080}, {"720p", 720}, {"480p", 480}},
         "Video height. Slides are never scaled up; other aspect ratios are letterboxed.");
     m_videoQualityComboBox = addCombo(videoRow, "Quality:", nullptr,
-        {{"High (CRF 18)", 18}, {"Standard (CRF 23)", 23}, {"Small (CRF 28)", 28}},
+        {{"CRF 17", 17}, {"CRF 20", 20}, {"CRF 23", 23}, {"CRF 26", 26}, {"CRF 29", 29}},
         "H.264 quality. The picture is a tiny part of the file; audio decides the size.");
     m_videoRepeatComboBox = addCombo(videoRow, "Repeat Frame:", nullptr,
         {{"Off", 0}, {"Every 30 s", 30}, {"Every 1 min", 60}, {"Every 2 min", 120},
@@ -959,7 +959,7 @@ void PdfMakerDialog::applyVideoOptionsToUi(const VideoExportOptions& o)
         c->setCurrentIndex(i >= 0 ? i : fallbackIndex);
     };
     select(m_videoResolutionComboBox, o.targetHeight, 1);
-    select(m_videoQualityComboBox, o.crf, 1);
+    select(m_videoQualityComboBox, o.crf, 2);
     select(m_videoRepeatComboBox, o.repeatSeconds, 3);
     select(m_audioModeComboBox, VideoExportOptions::audioModeToString(o.audioMode), 1);
     populateBitrates(o.audioMode == VideoExportOptions::AudioMode::Opus ? VideoExportOptions::AudioMode::Opus
