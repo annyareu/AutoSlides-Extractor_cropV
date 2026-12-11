@@ -41,7 +41,7 @@ PostProcessingResult ProcessingPipeline::runPostProcessing(const Request& reques
         request.compareExcluded,
         config.hammingThreshold,
         request.exclusionList,
-        request.enableML && !preserveFullFrames,
+        request.enableML,
         config.mlModelPath,
         config.mlNotSlideHighThreshold,
         config.mlNotSlideLowThreshold,
