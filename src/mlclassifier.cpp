@@ -67,7 +67,7 @@ QString MLClassifier::getActiveExecutionProvider() const {
 #endif
 }
 
-ClassificationResult MLClassifier::classifySingle(const QString& imagePath) {
+ClassificationResult MLClassifier::classifySingle(const QString& imagePath, const AnalysisRegions& regions) {
     ClassificationResult result;
     result.imagePath = imagePath;
 
@@ -81,7 +81,7 @@ ClassificationResult MLClassifier::classifySingle(const QString& imagePath) {
     try {
         // Preprocess image
         std::vector<float> inputTensor;
-        if (!preprocessImage(imagePath, inputTensor)) {
+        if (!preprocessImage(imagePath, inputTensor, regions)) {
             result.error = true;
             result.errorMessage = "Failed to preprocess image";
             return result;
@@ -547,7 +547,7 @@ std::vector<std::string> MLClassifier::getExecutionProviderPriority(ExecutionPro
     return providers;
 }
 
-bool MLClassifier::preprocessImage(const QString& imagePath, std::vector<float>& inputTensor) {
+bool MLClassifier::preprocessImage(const QString& imagePath, std::vector<float>& inputTensor, const AnalysisRegions& regions) {
     try {
         // Load image using OpenCV with Unicode support
         cv::Mat image = ImageIOHelper::imreadUnicode(imagePath);
@@ -555,6 +555,9 @@ bool MLClassifier::preprocessImage(const QString& imagePath, std::vector<float>&
             qWarning() << "MLClassifier: Failed to load image:" << imagePath;
             return false;
         }
+
+        // Restrict only the model input; the saved image remains unchanged.
+        image = regions.comparisonImage(image);
 
         // Convert BGR to RGB
         cv::Mat imageRGB;
