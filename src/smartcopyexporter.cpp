@@ -15,6 +15,8 @@
 #include <memory>
 #include <limits>
 #include <QByteArrayView>
+#include <QStringList>
+#include <libavutil/macros.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -53,6 +55,7 @@ Input openInput(const QString& path){
 }
 struct Nal {const uint8_t* bytes;int length;int type()const{return bytes[0]&31;}};
 std::vector<Nal> avccNals(const uint8_t* data,int size){
+    require(data && size>0,"Empty AVC access unit");
     std::vector<Nal> out;
     int pos=0;
     while(pos<size){
@@ -99,7 +102,7 @@ struct Digest {
     QCryptographicHash hash{QCryptographicHash::Sha256};
     qint64 count=0;
     void stamp(const AVPacket& p){
-        hash.addData(QByteArray::number(p.pts)+":"+QByteArray::number(p.dts)+":");
+        hash.addData(QByteArray::number(qlonglong(p.pts))+":"+QByteArray::number(qlonglong(p.dts))+":");
         ++count;
     }
     void bytes(const uint8_t* p,int n){
@@ -203,7 +206,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                          "Only one H.264 video and optional AAC audio streams supported");
         }
         require(vi>=0,"No source video");
-        const AVStream* v=in->streams[vi];const auto* p=v->codecpar;
+        AVStream* v=in->streams[vi];const auto* p=v->codecpar;
         const AVRational tb=v->time_base,us{1,1000000};const Time duration=v->duration;
         require(p->codec_id==AV_CODEC_ID_H264&&p->codec_tag==MKTAG('a','v','c','1')&&
                 p->format==AV_PIX_FMT_YUV420P&&profileName(p->profile)&&p->width>0&&p->height>0&&
@@ -254,6 +257,23 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             av_packet_unref(packet.get());
         }
         require(ret==AVERROR_EOF,"Source packet scan failed");
+        // A missing retained slide must not silently become the previous one.
+        // Explicit gap events retain the original ASE behavior.
+        for(const auto& event:timeline.events){
+            require(std::isfinite(event.changeAt)&&std::isfinite(event.confirmedAt),"Invalid slide timestamp");
+            const auto it=timeline.resolutions.constFind(event.id);
+            QString name=event.initialFile;
+            if(it!=timeline.resolutions.constEnd()){
+                if(it->state=="gap")continue;
+                if(it->state=="canonical"){if(!it->file.isEmpty())name=it->file;}
+                else if(it->state=="duplicate")name=it->duplicateOf;
+                else throw std::runtime_error("Unknown timeline event state");
+            }
+            require(!name.isEmpty()&&name!="."&&name!=".."&&
+                    QFileInfo(name).fileName()==name&&!name.contains('/')&&!name.contains('\\')&&
+                    QFileInfo(QDir(slidesDir).filePath(name)).isFile(),
+                    "A retained slide is missing or has an invalid filename");
+        }
         QStringList images;
         std::map<Time,int> slideTimes;
         for(const auto& segment:VideoExporter::buildSegments(timeline,slidesDir)){
@@ -267,6 +287,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             if(index<0){index=int(images.size());images.append(segment.file);}
             slideTimes[t]=index;
         }
+        require(!stamps.empty(),"Source contains no video packets");
         const auto plan=SmartPlan::build(stamps,duration,keep,slideTimes,
                                         Time(options.repeatSeconds)*tb.den);
         report(.1);

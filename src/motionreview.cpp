@@ -97,8 +97,8 @@ private:
 // runtime. Preview is intentionally silent and sampled at up to 5 fps.
 class Preview {
 public:
-    Preview(QDialog* context,const QString& source,std::function<void(QImage)> display)
-        :context_(context),display_(std::move(display)) {
+    Preview(const QString& source,std::function<void(QImage)> display)
+        :display_(std::move(display)) {
         worker_=std::thread([this,source]{
             const bool ready=decoder_.openVideo(source.toUtf8().toStdString(),false,false);
             while(!stop_) {
@@ -116,21 +116,21 @@ public:
                     // scaled() may return the same shallow image when size is unchanged.
                     image=image.copy();
                 }
-                if(!stop_)QMetaObject::invokeMethod(context_,[this,ticket,image]{
-                    // The dialog owns the queued event; destruction removes it.
-                    if(!stop_ && ticket==serial_)display_(image);
+                if(!stop_)QMetaObject::invokeMethod(&callbacks_,[this,ticket,image]{
+                    if(!stop_ && ticket==serial_){busy_=false;display_(image);}
                 },Qt::QueuedConnection);
             }
         });
     }
-    ~Preview(){stop_=true;decoder_.requestCancellation();wake_.notify_all();worker_.join();QCoreApplication::removePostedEvents(context_,QEvent::MetaCall);}
+    ~Preview(){stop_=true;decoder_.requestCancellation();wake_.notify_all();worker_.join();}
+    bool busy()const{return busy_;}
     void seek(Time t){
-        std::lock_guard<std::mutex> l(mutex_);request_=double(t)/1e6;++serial_;pending_=true;wake_.notify_one();
+        std::lock_guard<std::mutex> l(mutex_);request_=double(t)/1e6;++serial_;busy_=true;pending_=true;wake_.notify_one();
     }
 private:
-    QDialog* context_;std::function<void(QImage)> display_;
+    QObject callbacks_;std::function<void(QImage)> display_;
     HardwareDecoder decoder_;std::thread worker_;std::mutex mutex_;std::condition_variable wake_;
-    std::atomic<bool> stop_{false};std::atomic<quint64> serial_{0};bool pending_=false;double request_=0;
+    std::atomic<bool> stop_{false},busy_{false};std::atomic<quint64> serial_{0};bool pending_=false;double request_=0;
 };
 
 bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regions,Time duration,
@@ -225,7 +225,7 @@ bool runMotionReview(QWidget* parent,const QString& source,const AnalysisRegions
     auto* save=buttons->addButton("Save reviewed marks...",QDialogButtonBox::AcceptRole);layout->addWidget(buttons);
     Time position=0;
     QTimer playback;playback.setInterval(200);
-    Preview preview(&d,source,[&](QImage im){
+    Preview preview(source,[&](QImage im){
         if(im.isNull()){video->setText("Preview unavailable at this position");return;}
         video->setPixmap(QPixmap::fromImage(im).scaled(video->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
     });
@@ -255,7 +255,7 @@ bool runMotionReview(QWidget* parent,const QString& source,const AnalysisRegions
         else bar->selection(-1);
     });
     QObject::connect(table,&QTableWidget::cellDoubleClicked,&d,[&](int r,int){if(r>=0&&r<int(ranges.size()))seek(ranges[r].start);});
-    QObject::connect(&playback,&QTimer::timeout,&d,[&]{if(position+200000>=duration)playback.stop();else seek(position+200000);});
+    QObject::connect(&playback,&QTimer::timeout,&d,[&]{if(preview.busy())return;if(position+200000>=duration)playback.stop();else seek(position+200000);});
     auto toggle=[&]{if(playback.isActive())playback.stop();else playback.start();};
     QObject::connect(play,&QPushButton::clicked,&d,toggle);
     QObject::connect(back,&QPushButton::clicked,&d,[&]{seek(current()-10000000);});

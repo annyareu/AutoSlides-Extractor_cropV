@@ -2,6 +2,7 @@
 #define VIDEOEXPORTER_H
 
 #include <QString>
+#include <QStringList>
 #include <QList>
 #include <functional>
 

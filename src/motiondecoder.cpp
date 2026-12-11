@@ -20,7 +20,8 @@ bool HardwareDecoder::scanMotionFrames(const std::function<bool(const cv::Mat&,q
                                        int maxWidth)
 {
     qint64 duration=0;
-    if(!callback || !m_codecContext || m_useHardwareAcceleration || maxWidth<32 || !motionVideoSpan(duration)) {
+    if(!callback || !m_codecContext || m_useHardwareAcceleration || maxWidth<32 ||
+       m_videoInfo.width<=0 || m_videoInfo.height<=0 || !motionVideoSpan(duration)) {
         m_lastError="Unknown video clock/duration or unsupported motion decoder";return false;
     }
     const auto* st=m_formatContext->streams[m_videoStreamIndex];

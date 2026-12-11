@@ -1103,7 +1103,7 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
                     emitEvent(QStringLiteral("video_progress"), obj);
                 }
             }
-            return true;
+            return g_cancelSignal.load() == 0;
         });
 
     for (const QString& w : result.warnings) {
