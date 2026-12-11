@@ -3,6 +3,13 @@
 #include "reviewslidesdialog.h"
 #include "pdfmakerdialog.h"
 #include "trashmanager.h"
+#include "cropimageview.h"
+#include <QDialogButtonBox>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QImage>
+#include <QScopeGuard>
+#include <algorithm>
 #include <QApplication>
 #include <QHeaderView>
 #include <QTableWidgetItem>
@@ -10,6 +17,203 @@
 #include <QDir>
 #include <QCloseEvent>
 #include <QFrame>
+
+namespace {
+// Independent editor: no image files are created, cropped, or overwritten.
+// The returned value belongs to one queue item, not the global settings.
+bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegions& regions)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Select Analysis Areas");
+    dialog.resize(1040, 680);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* help = new QLabel(
+        "Drag a rectangle, then click Add Include or Add Exclude. "
+        "Green areas are analyzed; red areas are ignored. "
+        "Without includes, the whole frame is analyzed except exclusions. "
+        "Saved screenshots retain the full frame.", &dialog);
+    help->setWordWrap(true);
+    layout->addWidget(help);
+    auto* previewRow = new QHBoxLayout;
+    auto* time = new QDoubleSpinBox(&dialog);
+    time->setRange(0, 7 * 24 * 3600);
+    time->setDecimals(1);
+    time->setValue(30.0);
+    time->setSuffix(" s");
+    auto* fromVideo = new QPushButton("Frame from Video", &dialog);
+    auto* fromImage = new QPushButton("Load Screenshot (JPG / PNG)", &dialog);
+    previewRow->addWidget(new QLabel("Preview time:", &dialog));
+    previewRow->addWidget(time);
+    previewRow->addWidget(fromVideo);
+    previewRow->addWidget(fromImage);
+    previewRow->addStretch();
+    layout->addLayout(previewRow);
+
+    auto* body = new QHBoxLayout;
+    auto* view = new CropImageView(&dialog);
+    view->setSelectionMode(true);
+    body->addWidget(view, 1);
+    auto* side = new QVBoxLayout;
+    auto* list = new QListWidget(&dialog);
+    list->setMinimumWidth(220);
+    auto* addInclude = new QPushButton("Add Include Area", &dialog);
+    auto* addExclude = new QPushButton("Add Exclude Area", &dialog);
+    auto* remove = new QPushButton("Remove Selected Area", &dialog);
+    auto* clear = new QPushButton("Clear All (Full Frame)", &dialog);
+    side->addWidget(new QLabel("Analysis areas", &dialog));
+    side->addWidget(list, 1);
+    side->addWidget(addInclude);
+    side->addWidget(addExclude);
+    side->addWidget(remove);
+    side->addWidget(clear);
+    body->addLayout(side);
+    layout->addLayout(body, 1);
+    auto* status = new QLabel(&dialog);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText("Apply");
+    layout->addWidget(buttons);
+
+    AnalysisRegions draft = regions;
+    QSize previewSize;
+    QSize videoSize;
+    std::unique_ptr<HardwareDecoder> decoder;
+    auto refresh = [&] {
+        list->clear();
+        QVector<QRect> includes, excludes;
+        auto fill = [&](const QVector<QRect>& source, QVector<QRect>& overlays, const QString& type) {
+            for (int i = 0; i < source.size(); ++i) {
+                const QRect& r = source[i];
+                list->addItem(QString("%1 %2: %3,%4; %5 x %6")
+                    .arg(type).arg(i + 1).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()));
+                if (!previewSize.isEmpty()) overlays.append(draft.scaledRect(r, previewSize));
+            }
+        };
+        fill(draft.includes, includes, "Include");
+        fill(draft.exclusions, excludes, "Exclude");
+        view->setAnalysisOverlays(includes, excludes);
+        status->setText(QString("%1 include / %2 exclude. %3")
+            .arg(draft.includes.size()).arg(draft.exclusions.size())
+            .arg(draft.valid() ? (draft.active() ? "Full screenshots will be saved." : "Full frame analysis.")
+                               : "Invalid selection: no pixels remain to analyze."));
+    };
+    auto installPreview = [&](const QPixmap& pix) {
+        if (pix.isNull()) return false;
+        AnalysisRegions check;
+        check.referenceSize = pix.size();
+        check.includes.append(QRect(QPoint(0, 0), pix.size()));
+        if ((!videoSize.isEmpty() && !check.matchesAspect(videoSize)) ||
+            (draft.active() && !draft.matchesAspect(pix.size()))) {
+            QMessageBox::warning(&dialog, "Frame size mismatch",
+                                 "Use a screenshot of the complete video frame, without player controls or cropped edges.");
+            return false;
+        }
+        previewSize = pix.size();
+        if (!draft.active()) draft.referenceSize = previewSize;
+        view->setImage(pix);
+        refresh();
+        return true;
+    };
+    auto loadVideo = [&](bool showError) {
+        cv::Mat frame;
+        QString error;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        {
+            const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+            try {
+                if (!decoder) {
+                    auto candidate = std::make_unique<HardwareDecoder>();
+                    if (!candidate->openVideo(videoPath.toUtf8().toStdString(), false)) {
+                        error = QString::fromStdString(candidate->getLastError());
+                    } else {
+                        const auto& info = candidate->getVideoInfo();
+                        videoSize = QSize(info.width, info.height);
+                        if (info.duration > 0) time->setMaximum(std::max(0.0, info.duration - 0.1));
+                        decoder = std::move(candidate);
+                    }
+                }
+                if (decoder && !decoder->previewFrame(time->value(), frame))
+                    error = QString::fromStdString(decoder->getLastError());
+            } catch (const std::exception& e) {
+                error = QString::fromUtf8(e.what());
+            }
+        }
+        if (!frame.empty()) {
+            const QImage image(frame.data, frame.cols, frame.rows,
+                               static_cast<qsizetype>(frame.step), QImage::Format_BGR888);
+            if (installPreview(QPixmap::fromImage(image.copy()))) return;
+        }
+        if (showError)
+            QMessageBox::warning(&dialog, "Preview unavailable",
+                "Try another time or load a full-frame screenshot.\n" + error);
+        else
+            status->setText("Video preview unavailable. Try another time or load a full-frame screenshot.");
+    };
+    auto addArea = [&](bool include) {
+        if (previewSize.isEmpty() || !view->hasSelection()) {
+            QMessageBox::information(&dialog, "Select a rectangle", "Drag a rectangle on the preview first.");
+            return;
+        }
+        if (!draft.active()) draft.referenceSize = previewSize;
+        AnalysisRegions previewCoordinates;
+        previewCoordinates.referenceSize = previewSize;
+        const QRect r = previewCoordinates.scaledRect(view->selectionImageRect(), draft.referenceSize);
+        if (!r.isValid()) return;
+        if (include) draft.includes.append(r); else draft.exclusions.append(r);
+        view->clearSelection();
+        refresh();
+    };
+    QObject::connect(fromVideo, &QPushButton::clicked, &dialog, [&] { loadVideo(true); });
+    QObject::connect(fromImage, &QPushButton::clicked, &dialog, [&] {
+        const QString path = QFileDialog::getOpenFileName(&dialog, "Select full-frame screenshot", {},
+                                                         "Images (*.jpg *.jpeg *.png *.bmp *.webp)");
+        if (path.isEmpty()) return;
+        QPixmap pix(path);
+        if (pix.isNull()) {
+            QMessageBox::warning(&dialog, "Cannot load screenshot", "The selected file is not a readable image.");
+            return;
+        }
+        pix.setDevicePixelRatio(1.0);
+        installPreview(pix);
+    });
+    QObject::connect(addInclude, &QPushButton::clicked, &dialog, [&] { addArea(true); });
+    QObject::connect(addExclude, &QPushButton::clicked, &dialog, [&] { addArea(false); });
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0) return;
+        if (row < draft.includes.size()) draft.includes.removeAt(row);
+        else draft.exclusions.removeAt(row - draft.includes.size());
+        view->clearSelection();
+        refresh();
+    });
+    QObject::connect(clear, &QPushButton::clicked, &dialog, [&] {
+        draft.includes.clear();
+        draft.exclusions.clear();
+        view->clearSelection();
+        refresh();
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (view->hasSelection()) {
+            QMessageBox::information(&dialog, "Unassigned rectangle",
+                "Click Add Include or Add Exclude for the current rectangle, or clear the selection.");
+            return;
+        }
+        if (!draft.valid() || (!videoSize.isEmpty() && !draft.matchesAspect(videoSize))) {
+            QMessageBox::warning(&dialog, "Invalid analysis areas", "At least part of the full frame must remain included.");
+            return;
+        }
+        dialog.accept();
+    });
+    // Show the dialog before decoding so there is visible feedback.
+    refresh();
+    QTimer::singleShot(0, &dialog, [&] { loadVideo(false); });
+    if (dialog.exec() != QDialog::Accepted) return false;
+    regions = draft;
+    return true;
+}
+} // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -147,15 +351,21 @@ void MainWindow::setupOutputDirectorySection()
 void MainWindow::setupVideoInputSection()
 {
     m_videoInputGroup = new QGroupBox("Video Input", m_leftPanel);
-    QHBoxLayout* layout = new QHBoxLayout(m_videoInputGroup);
+    auto* layout = new QVBoxLayout(m_videoInputGroup);
     layout->setContentsMargins(8, 6, 8, 6);
     layout->setSpacing(8);
-
+    auto* videoRow = new QHBoxLayout;
     m_addVideosButton = new QPushButton("Add Videos", m_leftPanel);
     m_removeVideoButton = new QPushButton("Remove Selected", m_leftPanel);
-
-    layout->addWidget(m_addVideosButton, 1);
-    layout->addWidget(m_removeVideoButton, 1);
+    videoRow->addWidget(m_addVideosButton, 1);
+    videoRow->addWidget(m_removeVideoButton, 1);
+    layout->addLayout(videoRow);
+    auto* areaRow = new QHBoxLayout;
+    m_analysisAreaButton = new QPushButton("Set Analysis Areas...", m_leftPanel);
+    m_analysisAreaLabel = new QLabel("Select a video", m_leftPanel);
+    areaRow->addWidget(m_analysisAreaButton);
+    areaRow->addWidget(m_analysisAreaLabel, 1);
+    layout->addLayout(areaRow);
 
     m_leftLayout->addWidget(m_videoInputGroup, 0);  // No vertical stretch - fixed height
 }
@@ -411,6 +621,8 @@ void MainWindow::connectSignals()
     // Video input signals
     connect(m_addVideosButton, &QPushButton::clicked, this, &MainWindow::onAddVideosClicked);
     connect(m_removeVideoButton, &QPushButton::clicked, this, &MainWindow::onRemoveVideoClicked);
+    connect(m_analysisAreaButton, &QPushButton::clicked, this, &MainWindow::onSetAnalysisAreaClicked);
+    connect(m_queueTable, &QTableWidget::currentCellChanged, this, [this](int, int, int, int) { updateControlButtons(); });
 
     // Output directory signals
     connect(m_outputDirBrowseButton, &QPushButton::clicked, this, &MainWindow::onOutputDirBrowseClicked);
@@ -515,6 +727,8 @@ void MainWindow::onAddVideosClicked()
         int index = m_videoQueue->addVideo(fileName);
         if (index >= 0) {
             m_statusText->append(QString("Added video: %1").arg(QFileInfo(fileName).fileName()));
+            m_queueTable->setCurrentCell(index, COL_FILENAME);
+            m_queueTable->selectRow(index);
         } else {
             m_statusText->append(QString("Failed to add video: %1").arg(QFileInfo(fileName).fileName()));
         }
@@ -537,9 +751,23 @@ void MainWindow::onRemoveVideoClicked()
     }
 }
 
+void MainWindow::onSetAnalysisAreaClicked()
+{
+    if (m_processingThread->isRunning()) return;
+    const int row = m_queueTable->currentRow();
+    auto* video = m_videoQueue->getVideo(row);
+    if (!video || video->status == ProcessingStatus::Completed) return;
+    AnalysisRegions areas = video->analysisRegions;
+    if (!editAnalysisRegions(this, video->filePath, areas)) return;
+    video->analysisRegions = areas;
+    m_statusText->append(QString("Analysis areas for %1: %2 include, %3 exclude")
+                        .arg(video->fileName).arg(areas.includes.size()).arg(areas.exclusions.size()));
+    updateControlButtons();
+}
+
 void MainWindow::onStartClicked()
 {
-    if (m_videoQueue->isEmpty()) {
+    if (m_processingThread->isRunning() || m_videoQueue->isEmpty()) {
         return;
     }
 
@@ -550,6 +778,7 @@ void MainWindow::onStartClicked()
     saveConfiguration();
     m_processingThread->updateConfig(m_config);
     m_processingThread->startProcessing();
+    updateControlButtons();
 }
 
 void MainWindow::onPauseClicked()
@@ -713,7 +942,7 @@ void MainWindow::updateUI()
 
 void MainWindow::updateControlButtons()
 {
-    bool isProcessing = m_processingThread->isProcessing();
+    bool isProcessing = m_processingThread->isRunning();
     bool hasVideos = !m_videoQueue->isEmpty();
     bool hasQueuedVideos = (m_videoQueue->getNextToProcess() >= 0);
 
@@ -731,7 +960,27 @@ void MainWindow::updateControlButtons()
             canRemove = (status != ProcessingStatus::Processing);
         }
     }
-    m_removeVideoButton->setEnabled(canRemove);
+    m_removeVideoButton->setEnabled(!isProcessing && canRemove);
+    m_addVideosButton->setEnabled(!isProcessing);
+    m_outputDirEdit->setEnabled(!isProcessing);
+    m_outputDirBrowseButton->setEnabled(!isProcessing);
+    m_settingsButton->setEnabled(!isProcessing);
+    m_manualPostProcessingButton->setEnabled(!isProcessing);
+    m_reviewSlidesButton->setEnabled(!isProcessing);
+    m_pdfMakerButton->setEnabled(!isProcessing);
+    m_enablePostProcessingCheckBox->setEnabled(!isProcessing);
+    m_deleteRedundantCheckBox->setEnabled(!isProcessing && m_config.enablePostProcessing);
+    m_compareExcludedCheckBox->setEnabled(!isProcessing && m_config.enablePostProcessing);
+#ifdef ONNX_AVAILABLE
+    m_enableMLClassificationCheckBox->setEnabled(!isProcessing && m_config.enablePostProcessing);
+#endif
+    const auto* selected = m_videoQueue->getVideo(currentRow);
+    m_analysisAreaButton->setEnabled(!isProcessing && selected && selected->status != ProcessingStatus::Completed);
+    m_analysisAreaLabel->setText(!selected ? "Select a video" :
+        selected->analysisRegions.active()
+            ? QString("%1 include / %2 exclude").arg(selected->analysisRegions.includes.size())
+                                               .arg(selected->analysisRegions.exclusions.size())
+            : QStringLiteral("Full frame"));
 }
 
 void MainWindow::updateQueueTable()
@@ -907,7 +1156,9 @@ void MainWindow::performPostProcessing(int videoIndex)
     request.enableML = m_config.enableMLClassification;
     request.exclusionList = exclusionList;
     request.useApplicationTrash = true;
-    request.baseOutputDir = m_config.outputDirectory;
+    QDir videoParent(video->outputDirectory);
+    videoParent.cdUp();
+    request.baseOutputDir = videoParent.absolutePath();
 
     PostProcessingResult result = pipeline.runPostProcessing(request, m_config);
 
