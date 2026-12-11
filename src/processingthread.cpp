@@ -261,6 +261,9 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         // Prepare output directory
         QString outputDir = createOutputDirectory(video->filePath, m_config.outputDirectory);
         video->outputDirectory = outputDir;  // Store for post-processing
+        if (!video->analysisRegions.save(outputDir)) {
+            throw std::runtime_error("Failed to save analysis region metadata");
+        }
         if (m_config.writeTimeline) {
             // Lets Slides Export find the audio for a video export later
             if (!TimelineMetadata::setSource(outputDir, QFileInfo(video->filePath).absoluteFilePath(),
@@ -279,7 +282,7 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
                            m_config.chunkSize);
 
         std::thread consumer(&ProcessingThread::consumerThread, this,
-                           videoIndex, outputDir, videoName);
+                           videoIndex, outputDir, videoName, video->analysisRegions);
 
         // Wait for both threads to complete
         producer.join();
@@ -515,7 +518,8 @@ void ProcessingThread::producerThread(const std::string& videoPath, int chunkSiz
     }
 }
 
-void ProcessingThread::consumerThread(int videoIndex, const QString& outputDir, const QString& videoName)
+void ProcessingThread::consumerThread(int videoIndex, const QString& outputDir, const QString& videoName,
+                                      AnalysisRegions regions)
 {
     try {
         int processedChunks = 0;
@@ -572,7 +576,8 @@ void ProcessingThread::consumerThread(int videoIndex, const QString& outputDir, 
                     verificationCount,
                     m_config.enableDownsampling,
                     m_config.downsampleWidth,
-                    m_config.downsampleHeight
+                    m_config.downsampleHeight,
+                    regions
                 );
 
                 // Check for stop/pause after processing
