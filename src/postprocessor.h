@@ -48,11 +48,11 @@ struct PostProcessingResult {
  * ssimThreshold <= 0 turns the check off (pHash alone decides).
  */
 struct DuplicateSSIMCheck {
-    AnalysisRegions regions;
     double ssimThreshold = 0.0;
     bool enableDownsampling = true;
     int downsampleWidth = 480;
     int downsampleHeight = 270;
+    AnalysisRegions regions;
 };
 
 /**
@@ -240,7 +240,8 @@ private:
                                   bool mlAutoCropMaybeSlides = false,
                                   const AutoCropConfig& autoCropConfig = AutoCropConfig(),
                                   int jpegQuality = 95,
-                                  QStringList* outAutoCroppedKept = nullptr);
+                                  QStringList* outAutoCroppedKept = nullptr,
+                                  const AnalysisRegions& regions = {});
 
     /**
      * @brief Candidate-only pHash pass for slides just auto-cropped-and-kept.
