@@ -5,6 +5,8 @@
 #include <QResizeEvent>
 #include <QPen>
 #include <QBrush>
+#include <QRegion>
+#include <cmath>
 #include <algorithm>
 
 CropImageView::CropImageView(QWidget* parent)
@@ -154,8 +156,8 @@ QRect CropImageView::normalizedClampedWidgetRect(const QPoint& a, const QPoint& 
     }
 
     auto clamp = [&](QPoint p) {
-        p.setX(std::clamp(p.x(), display.left(), display.right()));
-        p.setY(std::clamp(p.y(), display.top(), display.bottom()));
+        p.setX(std::clamp(p.x(), display.left(), display.x() + display.width()));
+        p.setY(std::clamp(p.y(), display.top(), display.y() + display.height()));
         return p;
     };
 
@@ -186,11 +188,24 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
 
     // Determine which rect to draw: live drag or stored selection.
     QRect overlayWidget;
-    if (m_dragging) {
+    if (m_dragging && m_dragMode == DragMode::Draw) {
         overlayWidget = normalizedClampedWidgetRect(m_dragStart, m_dragCurrent);
     } else if (hasSelection()) {
         overlayWidget = imageRectToWidgetRect(m_selectionImageRect).intersected(display);
     }
+
+    auto drawHandles = [&] {
+        if (!m_selectionMode || overlayWidget.isEmpty()) return;
+        const int xs[] = {overlayWidget.left(), overlayWidget.center().x(), overlayWidget.right()};
+        const int ys[] = {overlayWidget.top(), overlayWidget.center().y(), overlayWidget.bottom()};
+        p.save();
+        p.setPen(QPen(QColor(33, 150, 243), 1));
+        p.setBrush(Qt::white);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                if (i != 1 || j != 1) p.drawRect(QRect(xs[i] - 3, ys[j] - 3, 6, 6));
+        p.restore();
+    };
 
     if (m_analysisOverlayMode) {
         QRegion usable;
@@ -219,6 +234,7 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
             QPen pen(QColor(33, 150, 243), 2, Qt::DashLine);
             p.setPen(pen);
             p.drawRect(overlayWidget.adjusted(0, 0, -1, -1));
+            drawHandles();
         }
         return;
     }
@@ -244,10 +260,76 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
             accent.setWidth(1);
             p.setPen(accent);
             p.drawRect(overlayWidget.adjusted(0, 0, -1, -1));
+            drawHandles();
         } else if (m_selectionMode) {
             // Crop mode active but no selection yet — dim the whole image faintly.
             p.fillRect(display, QColor(0, 0, 0, 60));
         }
+    }
+}
+
+int CropImageView::hitEdges(const QPoint& position) const
+{
+    if (!hasSelection()) return 0;
+    const QRect r = imageRectToWidgetRect(m_selectionImageRect);
+    constexpr int tolerance = 7; // widget pixels, independent of image zoom
+    if (!r.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(position)) return 0;
+    int edges = 0;
+    const int left = std::abs(position.x() - r.left());
+    const int right = std::abs(position.x() - r.right());
+    const int top = std::abs(position.y() - r.top());
+    const int bottom = std::abs(position.y() - r.bottom());
+    if (std::min(left, right) <= tolerance) edges |= left <= right ? LeftEdge : RightEdge;
+    if (std::min(top, bottom) <= tolerance) edges |= top <= bottom ? TopEdge : BottomEdge;
+    return edges;
+}
+
+void CropImageView::updateSelectionCursor(const QPoint& position)
+{
+    if (!m_selectionMode) { setCursor(Qt::ArrowCursor); return; }
+    const int edges = m_dragging && m_dragMode == DragMode::Resize ? m_dragEdges : hitEdges(position);
+    const bool horizontal = edges & (LeftEdge | RightEdge);
+    const bool vertical = edges & (TopEdge | BottomEdge);
+    if (m_dragging && m_dragMode == DragMode::Move) {
+        setCursor(Qt::SizeAllCursor);
+    } else if (horizontal && vertical) {
+        const bool sameDiagonal = (bool(edges & LeftEdge) == bool(edges & TopEdge));
+        setCursor(sameDiagonal ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+    } else if (horizontal) {
+        setCursor(Qt::SizeHorCursor);
+    } else if (vertical) {
+        setCursor(Qt::SizeVerCursor);
+    } else if (hasSelection() && imageRectToWidgetRect(m_selectionImageRect).contains(position)) {
+        setCursor(Qt::SizeAllCursor);
+    } else {
+        setCursor(Qt::CrossCursor);
+    }
+}
+
+void CropImageView::updateDrag(const QPoint& position)
+{
+    m_dragCurrent = position;
+    if (m_dragMode == DragMode::Draw) return;
+    const QRect display = imageDisplayRect();
+    if (display.isEmpty() || m_dragInitialRect.isEmpty()) return;
+    // Compute from the original rectangle on every event, avoiding accumulated
+    // rounding error and preserving its exact image-pixel size while moving.
+    const int dx = int(std::round(double(position.x() - m_dragStart.x()) * m_pixmap.width() / display.width()));
+    const int dy = int(std::round(double(position.y() - m_dragStart.y()) * m_pixmap.height() / display.height()));
+    const QRect initial = m_dragInitialRect;
+    if (m_dragMode == DragMode::Move) {
+        const int x = std::clamp(initial.x() + dx, 0, m_pixmap.width() - initial.width());
+        const int y = std::clamp(initial.y() + dy, 0, m_pixmap.height() - initial.height());
+        m_selectionImageRect = QRect(x, y, initial.width(), initial.height());
+    } else {
+        // Use exclusive right/bottom edges for correct clamping at image limits.
+        int x0 = initial.x(), y0 = initial.y();
+        int x1 = x0 + initial.width(), y1 = y0 + initial.height();
+        if (m_dragEdges & LeftEdge) x0 = std::clamp(x0 + dx, 0, x1 - 1);
+        if (m_dragEdges & RightEdge) x1 = std::clamp(x1 + dx, x0 + 1, m_pixmap.width());
+        if (m_dragEdges & TopEdge) y0 = std::clamp(y0 + dy, 0, y1 - 1);
+        if (m_dragEdges & BottomEdge) y1 = std::clamp(y1 + dy, y0 + 1, m_pixmap.height());
+        m_selectionImageRect = QRect(x0, y0, x1 - x0, y1 - y0);
     }
 }
 
@@ -257,24 +339,27 @@ void CropImageView::mousePressEvent(QMouseEvent* event)
         QWidget::mousePressEvent(event);
         return;
     }
-
-    QRect display = imageDisplayRect();
-    if (!display.contains(event->pos())) {
-        // Allow starting outside; the rect will clamp.
-    }
-
     m_dragging = true;
     m_dragStart = event->pos();
     m_dragCurrent = event->pos();
+    m_dragInitialRect = m_selectionImageRect;
+    m_dragEdges = hitEdges(event->pos());
+    if (m_dragEdges) m_dragMode = DragMode::Resize;
+    else if (hasSelection() && imageRectToWidgetRect(m_selectionImageRect).contains(event->pos()))
+        m_dragMode = DragMode::Move;
+    else m_dragMode = DragMode::Draw;
+    updateSelectionCursor(event->pos());
     update();
+    event->accept();
 }
 
 void CropImageView::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_dragging) {
-        m_dragCurrent = event->pos();
+        updateDrag(event->pos());
         update();
     }
+    updateSelectionCursor(event->pos());
 }
 
 void CropImageView::mouseReleaseEvent(QMouseEvent* event)
@@ -283,19 +368,14 @@ void CropImageView::mouseReleaseEvent(QMouseEvent* event)
         QWidget::mouseReleaseEvent(event);
         return;
     }
-
-    m_dragging = false;
-    m_dragCurrent = event->pos();
-
-    QRect widgetRect = normalizedClampedWidgetRect(m_dragStart, m_dragCurrent);
-    if (widgetRect.width() < 4 || widgetRect.height() < 4) {
-        // Treat tiny drags as a clear.
-        m_selectionImageRect = QRect();
-    } else {
-        m_selectionImageRect = widgetRectToImageRect(widgetRect);
-        if (m_selectionImageRect.width() <= 0 || m_selectionImageRect.height() <= 0) {
-            m_selectionImageRect = QRect();
-        }
+    updateDrag(event->pos());
+    if (m_dragMode == DragMode::Draw) {
+        const QRect r = normalizedClampedWidgetRect(m_dragStart, m_dragCurrent);
+        m_selectionImageRect = (r.width() < 4 || r.height() < 4) ? QRect() : widgetRectToImageRect(r);
     }
+    m_dragging = false;
+    m_dragEdges = 0;
+    updateSelectionCursor(event->pos());
     update();
+    event->accept();
 }
