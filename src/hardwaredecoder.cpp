@@ -41,7 +41,7 @@ void HardwareDecoder::initializeFFmpeg()
     }
 }
 
-bool HardwareDecoder::openVideo(const std::string& videoPath)
+bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProperties)
 {
     close(); // Clean up any previous state
 
@@ -150,10 +150,52 @@ bool HardwareDecoder::openVideo(const std::string& videoPath)
     }
 
     // Analyze video properties
-    m_videoInfo.avgIFrameInterval = analyzeIFrameIntervals();
-    m_videoInfo.isScreenRecording = detectScreenRecording();
+    if (analyzeProperties) {
+        m_videoInfo.avgIFrameInterval = analyzeIFrameIntervals();
+        m_videoInfo.isScreenRecording = detectScreenRecording();
+    }
 
     return true;
+}
+
+bool HardwareDecoder::previewFrame(double seconds, cv::Mat& result)
+{
+    result.release();
+    if (!m_formatContext || !m_codecContext || m_videoStreamIndex < 0 ||
+        !std::isfinite(seconds)) return false;
+    seconds = std::max(0.0, seconds);
+    if (m_videoInfo.duration > 0.0)
+        seconds = std::min(seconds, std::max(0.0, m_videoInfo.duration - 0.1));
+    const auto* stream = m_formatContext->streams[m_videoStreamIndex];
+    const double unit = av_q2d(stream->time_base);
+    if (!(unit > 0.0)) return false;
+    const double origin = stream->start_time != AV_NOPTS_VALUE
+        ? double(stream->start_time) * unit : m_videoInfo.startTime;
+    const double target = origin + seconds;
+    const int64_t seek = static_cast<int64_t>(std::llround(target / unit));
+    if (av_seek_frame(m_formatContext, m_videoStreamIndex, seek, AVSEEK_FLAG_BACKWARD) < 0) {
+        m_lastError = "Could not seek to preview time";
+        return false;
+    }
+    avcodec_flush_buffers(m_codecContext);
+    const auto onFrame = [&](AVFrame* frame) {
+        if (!result.empty()) return;
+        const double ts = frameTimestampSeconds(frame);
+        if (ts < 0.0 || ts + 0.000001 >= target)
+            convertFrameToMat(frame, result);
+    };
+    while (!m_shouldCancel && result.empty()) {
+        const int ret = av_read_frame(m_formatContext, m_packet);
+        if (ret < 0) {
+            sendPacketAndDrain(nullptr, onFrame);
+            break;
+        }
+        if (m_packet->stream_index == m_videoStreamIndex)
+            sendPacketAndDrain(m_packet, onFrame);
+        av_packet_unref(m_packet);
+    }
+    if (result.empty()) m_lastError = "No preview frame found at the requested time";
+    return !result.empty();
 }
 
 std::vector<AVHWDeviceType> HardwareDecoder::getPreferredHardwareDeviceTypes()
