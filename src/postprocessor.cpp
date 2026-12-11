@@ -200,8 +200,8 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
     auto preparedImage = [&](const QString& path) -> cv::Mat {
         auto it = prepared.find(path);
         if (it == prepared.end()) {
-            cv::Mat image = ImageIOHelper::imreadUnicode(analysisSourcePath(path, duplicateCheck.regions), cv::IMREAD_COLOR);
             try {
+                cv::Mat image = ImageIOHelper::imreadUnicode(analysisSourcePath(path, duplicateCheck.regions), cv::IMREAD_COLOR);
                 it = prepared.insert(path, duplicateCheck.regions.prepareSSIM(
                     image, duplicateCheck.enableDownsampling,
                     duplicateCheck.downsampleWidth, duplicateCheck.downsampleHeight));
