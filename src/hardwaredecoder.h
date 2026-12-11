@@ -99,7 +99,8 @@ public:
      * @param videoPath Path to video file
      * @return true if successful
      */
-    bool openVideo(const std::string& videoPath, bool analyzeProperties = true);
+    bool openVideo(const std::string& videoPath, bool analyzeProperties = true,
+                   bool preferHardware = true);
 
     /** Decode one full-resolution frame at or just after a media time. */
     bool previewFrame(double seconds, cv::Mat& result);
