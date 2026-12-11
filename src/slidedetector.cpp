@@ -121,7 +121,8 @@ SlideDetectionResult SlideDetector::detectSlidesFromChunk(const std::vector<cv::
                                                         int verificationCount,
                                                         bool enableDownsampling,
                                                         int downsampleWidth,
-                                                        int downsampleHeight)
+                                                        int downsampleHeight,
+                                                        const AnalysisRegions& regions)
 {
     SlideDetectionResult result;
     QElapsedTimer timer;
@@ -138,7 +139,7 @@ SlideDetectionResult SlideDetector::detectSlidesFromChunk(const std::vector<cv::
     const bool firstChunk = state.isFirstChunk();
     const int base = firstChunk ? 0 : 1;
 
-    std::vector<cv::Mat> prepared = prepareFrames(newFrames, enableDownsampling, downsampleWidth, downsampleHeight);
+    std::vector<cv::Mat> prepared = prepareFrames(newFrames, enableDownsampling, downsampleWidth, downsampleHeight, regions);
     std::vector<const cv::Mat*> working;
     working.reserve(n + 1);
     if (!firstChunk) {
@@ -199,12 +200,13 @@ SlideDetectionResult SlideDetector::detectSlidesFromChunk(const std::vector<cv::
 std::vector<cv::Mat> SlideDetector::prepareFrames(const std::vector<cv::Mat>& frames,
                                                   bool enableDownsampling,
                                                   int downsampleWidth,
-                                                  int downsampleHeight)
+                                                  int downsampleHeight,
+                                                  const AnalysisRegions& regions)
 {
     std::vector<cv::Mat> prepared(frames.size());
     cv::parallel_for_(cv::Range(0, static_cast<int>(frames.size())), [&](const cv::Range& r) {
         for (int i = r.start; i < r.end; ++i) {
-            prepared[i] = SSIMCalculator::prepareForSSIM(frames[i], enableDownsampling,
+            prepared[i] = regions.prepareSSIM(frames[i], enableDownsampling,
                                                          downsampleWidth, downsampleHeight);
         }
     });
