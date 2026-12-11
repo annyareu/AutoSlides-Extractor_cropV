@@ -495,6 +495,8 @@ set(SOURCES
     src/pdfmakerdialog.cpp
     src/pdfexporter.cpp
     src/videoexporter.cpp
+    src/motiondecoder.cpp
+    src/motionreview.cpp
     src/autocroptestpreviewwidget.cpp
     src/clitab.cpp
     src/autocroptab.cpp
@@ -558,6 +560,8 @@ qt_add_resources(RESOURCES resources.qrc)
 
 # Create executable
 qt6_add_executable(AutoSlidesExtractor ${SOURCES} ${HEADERS})
+find_package(Threads REQUIRED)
+target_link_libraries(AutoSlidesExtractor PRIVATE Threads::Threads)
 
 # Add resources to target
 target_sources(AutoSlidesExtractor PRIVATE ${RESOURCES})
@@ -696,4 +700,10 @@ if(AUTOSLIDES_REGION_TESTS)
     target_link_libraries(AutoSlidesSettingsTests PRIVATE Qt6::Core)
     set_target_properties(AutoSlidesSettingsTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
     add_test(NAME portable_settings COMMAND AutoSlidesSettingsTests)
+    foreach(test motionplan smartcopyplan)
+        add_executable(AutoSlides_${test} tests/${test}_test.cpp)
+        target_include_directories(AutoSlides_${test} PRIVATE src)
+        target_compile_features(AutoSlides_${test} PRIVATE cxx_std_17)
+        add_test(NAME ${test} COMMAND AutoSlides_${test})
+    endforeach()
 endif()

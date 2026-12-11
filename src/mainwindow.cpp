@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "motionreview.h"
+#include "motionmap.h"
 #include "postprocessor.h"
 #include "reviewslidesdialog.h"
 #include "pdfmakerdialog.h"
@@ -433,6 +435,27 @@ void MainWindow::setupVideoInputSection()
     areaRow->addWidget(m_analysisAreaButton);
     areaRow->addWidget(m_analysisAreaLabel, 1);
     layout->addLayout(areaRow);
+    auto* reviewMotion = new QPushButton("Motion Review...", m_leftPanel);
+    reviewMotion->setToolTip("Review motion intervals before hybrid export");
+    layout->addWidget(reviewMotion);
+    connect(reviewMotion, &QPushButton::clicked, this, [this] {
+        if (m_processingThread->isRunning()) return;
+        auto* video = m_videoQueue->getVideo(m_queueTable->currentRow());
+        if (!video) { QMessageBox::information(this, "Motion Review", "Select a video first."); return; }
+        AnalysisRegions regions = video->analysisRegions;
+        QString target=MotionMap::sidecar(video->filePath);
+        if (video->status == ProcessingStatus::Completed && !video->outputDirectory.isEmpty() &&
+            QDir(video->outputDirectory).exists()) {
+            if (!AnalysisRegions::load(video->outputDirectory, regions)) {
+                QMessageBox::warning(this, "Motion Review", "Invalid analysis-regions.json."); return;
+            }
+            target=QDir(video->outputDirectory).filePath("motion-intervals.json");
+            if (!QFileInfo::exists(target) && QFileInfo::exists(MotionMap::sidecar(video->filePath)))
+                target=MotionMap::sidecar(video->filePath);
+        }
+        if (runMotionReview(this, video->filePath, regions, target))
+            m_statusText->append("Reviewed motion map saved.");
+    });
 
     m_leftLayout->addWidget(m_videoInputGroup, 0);  // No vertical stretch - fixed height
 }

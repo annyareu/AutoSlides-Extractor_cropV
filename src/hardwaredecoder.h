@@ -6,6 +6,7 @@
 #include <memory>
 #include <functional>
 #include <atomic>
+#include <QtGlobal>
 #include <opencv2/opencv.hpp>
 #include "memoryoptimizer.h"
 
@@ -104,6 +105,9 @@ public:
 
     /** Decode one full-resolution frame at or just after a media time. */
     bool previewFrame(double seconds, cv::Mat& result);
+    bool motionVideoSpan(qint64& durationUs) const;
+    bool scanMotionFrames(const std::function<bool(const cv::Mat&,qint64)>& callback,
+                          int maxWidth = 640);
 
     /**
      * Get video information
