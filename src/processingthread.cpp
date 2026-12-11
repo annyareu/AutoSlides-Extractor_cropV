@@ -261,7 +261,11 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         // Prepare output directory
         QString outputDir = createOutputDirectory(video->filePath, m_config.outputDirectory);
         video->outputDirectory = outputDir;  // Store for post-processing
-        if (!video->analysisRegions.save(outputDir)) {
+        if (video->analysisRegions.active() && !video->analysisRegions.matchesAspect(QSize(videoInfo.width, videoInfo.height))) {
+            throw std::runtime_error("Analysis areas do not match the video frame aspect ratio");
+        }
+        if ((video->analysisRegions.active() || QFile::exists(AnalysisRegions::metadataPath(outputDir))) &&
+            !video->analysisRegions.save(outputDir)) {
             throw std::runtime_error("Failed to save analysis region metadata");
         }
         if (m_config.writeTimeline) {
