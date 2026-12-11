@@ -6,6 +6,7 @@
 #include <QObject>
 #include <opencv2/opencv.hpp>
 #include "ssimcalculator.h"
+#include "analysisregions.h"
 #include "chunkprocessor.h"
 #include "memoryoptimizer.h"
 
@@ -100,7 +101,8 @@ public:
                                              int verificationCount,
                                              bool enableDownsampling,
                                              int downsampleWidth,
-                                             int downsampleHeight);
+                                             int downsampleHeight,
+                                             const AnalysisRegions& regions = {});
 
     /**
      * Calculate SSIM scores for all adjacent frame pairs
@@ -139,7 +141,8 @@ private:
     static std::vector<cv::Mat> prepareFrames(const std::vector<cv::Mat>& frames,
                                               bool enableDownsampling,
                                               int downsampleWidth,
-                                              int downsampleHeight);
+                                              int downsampleHeight,
+                                              const AnalysisRegions& regions = {});
 
     /** SSIM of each adjacent pair of prepared frames (in parallel). */
     static std::vector<double> scoreAdjacent(const std::vector<const cv::Mat*>& prepared);
