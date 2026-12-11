@@ -75,6 +75,14 @@ void CropImageView::clearSelection()
     update();
 }
 
+void CropImageView::setAnalysisOverlays(const QVector<QRect>& includes, const QVector<QRect>& exclusions)
+{
+    m_analysisOverlayMode = true;
+    m_includeOverlays = includes;
+    m_excludeOverlays = exclusions;
+    update();
+}
+
 void CropImageView::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
@@ -182,6 +190,37 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
         overlayWidget = normalizedClampedWidgetRect(m_dragStart, m_dragCurrent);
     } else if (hasSelection()) {
         overlayWidget = imageRectToWidgetRect(m_selectionImageRect).intersected(display);
+    }
+
+    if (m_analysisOverlayMode) {
+        QRegion usable;
+        if (m_includeOverlays.isEmpty()) usable = QRegion(display);
+        for (const QRect& r : m_includeOverlays)
+            usable = usable.united(QRegion(imageRectToWidgetRect(r).intersected(display)));
+        for (const QRect& r : m_excludeOverlays)
+            usable = usable.subtracted(QRegion(imageRectToWidgetRect(r).intersected(display)));
+        p.save();
+        p.setClipRegion(QRegion(display).subtracted(usable));
+        p.fillRect(display, QColor(0, 0, 0, 100));
+        p.restore();
+        auto drawRegions = [&](const QVector<QRect>& regions, const QColor& color, const QString& prefix) {
+            p.setPen(QPen(color, 2));
+            for (int i = 0; i < regions.size(); ++i) {
+                const QRect r = imageRectToWidgetRect(regions[i]).intersected(display);
+                if (r.isEmpty()) continue;
+                p.drawRect(r.adjusted(0, 0, -1, -1));
+                p.drawText(r.adjusted(5, 3, -3, -3), Qt::AlignLeft | Qt::AlignTop,
+                           prefix + QString::number(i + 1));
+            }
+        };
+        drawRegions(m_includeOverlays, QColor(30, 210, 95), QStringLiteral("Include "));
+        drawRegions(m_excludeOverlays, QColor(245, 70, 70), QStringLiteral("Exclude "));
+        if (!overlayWidget.isEmpty()) {
+            QPen pen(QColor(33, 150, 243), 2, Qt::DashLine);
+            p.setPen(pen);
+            p.drawRect(overlayWidget.adjusted(0, 0, -1, -1));
+        }
+        return;
     }
 
     if (m_selectionMode || hasSelection()) {
