@@ -1,5 +1,7 @@
 #include "analysisregions.h"
 #include "cropimageview.h"
+#include "slidedetector.h"
+#include "phashcalculator.h"
 #include <QApplication>
 #include <QMouseEvent>
 #include <QTemporaryDir>
@@ -63,7 +65,7 @@ void testRegions()
     require(cv::countNonZero(mask) == 2900, "include union or exclude subtraction incorrect");
 
     cv::Mat a(60, 100, CV_8UC3);
-    cv::randu(a, 0, 255);
+    cv::randu(a, cv::Scalar::all(0), cv::Scalar::all(255));
     cv::Mat b = a.clone();
     b.setTo(cv::Scalar::all(255), mask == 0);
     const cv::Mat original = b.clone();
@@ -77,6 +79,8 @@ void testRegions()
     const cv::Mat ca = regions.comparisonImage(a);
     const cv::Mat cb = regions.comparisonImage(b);
     require(cv::norm(ca, cb, cv::NORM_INF) == 0, "excluded pixels leaked into hash input");
+    const auto ha = PHashCalculator::calculatePHash(ca);
+    require(!ha.empty() && ha == PHashCalculator::calculatePHash(cb), "excluded pixels changed pHash");
     require(cv::norm(original, b, cv::NORM_INF) == 0, "analysis modified original frame");
 
     b.setTo(cv::Scalar::all(0), mask);
@@ -91,13 +95,60 @@ void testRegions()
     require(loaded.referenceSize == regions.referenceSize &&
             loaded.includes == regions.includes && loaded.exclusions == regions.exclusions,
             "region metadata round trip failed");
+    const auto scaled = regions.toFrameSize(QSize(200, 120));
+    require(scaled.referenceSize == QSize(200, 120) &&
+            scaled.includes[0] == QRect(0, 0, 80, 120), "preview coordinates not scaled to video");
+    require(cv::countNonZero(scaled.inclusionMask(scaled.referenceSize, scaled.effectiveBounds(scaled.referenceSize))) == 11600,
+            "scaled mask area incorrect");
+    bool rejected = false;
+    try { regions.toFrameSize(QSize(200, 200)); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "cropped preview with wrong aspect was accepted");
+    rejected = false;
+    try { scaled.comparisonImage(a); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "wrong-resolution saved image accepted");
     regions.exclusions.append(QRect(0, 0, 100, 60));
     require(!regions.valid(), "fully excluded frame accepted");
+    AnalysisRegions tiny;
+    tiny.referenceSize = QSize(100, 60);
+    tiny.includes = {QRect(0, 0, 1, 1)};
+    rejected = false;
+    try { tiny.prepareSSIM(a, true, 50, 30); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "one-pixel analysis area accepted");
 
     AnalysisRegions legacy;
     require(cv::norm(legacy.prepareSSIM(a, true, 50, 30),
                      SSIMCalculator::prepareForSSIM(a, true, 50, 30), cv::NORM_INF) == 0,
             "legacy full-frame behavior changed");
+}
+void testChunkDetector()
+{
+    AnalysisRegions regions;
+    regions.referenceSize = QSize(100, 60);
+    regions.includes = {QRect(0, 0, 40, 60), QRect(80, 0, 20, 60)};
+    regions.exclusions = {QRect(10, 0, 10, 60)};
+    const cv::Mat mask = regions.inclusionMask(regions.referenceSize, regions.effectiveBounds(regions.referenceSize));
+    std::vector<cv::Mat> frames;
+    for (int i = 0; i < 8; ++i) {
+        cv::Mat frame(60, 100, CV_8UC3, cv::Scalar::all(i % 2 ? 0 : 255));
+        frame.setTo(cv::Scalar::all(i < 3 ? 30 : 220), mask);
+        frames.push_back(frame);
+    }
+    const cv::Mat original = frames[5].clone();
+    SlideDetector detector;
+    ProcessingState state;
+    const auto first = detector.detectSlidesFromChunk(
+        std::vector<cv::Mat>(frames.begin(), frames.begin() + 4), {0, 1, 2, 3},
+        state, false, 0.99, 3, true, 50, 30, regions);
+    require(first.selectedSlideIndices == std::vector<int>{0}, "first chunk did not keep just the opening slide");
+    state.globalFrameOffset = 4;
+    const auto second = detector.detectSlidesFromChunk(
+        std::vector<cv::Mat>(frames.begin() + 4, frames.end()), {4, 5, 6, 7},
+        state, true, 0.99, 3, true, 50, 30, regions);
+    require(second.selectedSlideIndices == std::vector<int>{5}, "masked change not confirmed across chunk boundary");
+    require(cv::norm(frames[5], original, cv::NORM_INF) == 0, "detector changed the full-resolution saved frame");
 }
 }
 
@@ -107,6 +158,7 @@ int main(int argc, char** argv)
     try {
         testSelection();
         testRegions();
+        testChunkDetector();
         std::cout << "Analysis region and mouse selection tests passed\n";
         return 0;
     } catch (const std::exception& e) {
