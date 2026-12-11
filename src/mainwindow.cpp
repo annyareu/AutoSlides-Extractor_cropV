@@ -99,7 +99,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         };
         fill(draft.includes, includes, "Include");
         fill(draft.exclusions, excludes, "Exclude");
-        view->setAnalysisOverlays(includes, excludes);
+        view->setAnalysisOverlays(includes, excludes, editingRow);
         if (selectedRow >= 0 && selectedRow < list->count()) list->setCurrentRow(selectedRow);
         addInclude->setEnabled(editingRow < 0);
         addExclude->setEnabled(editingRow < 0);
