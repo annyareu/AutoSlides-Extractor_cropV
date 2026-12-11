@@ -3,7 +3,7 @@
 # Packaging philosophy matches package-macos.sh:
 #   - discover deps from the built binary (no hardcoded OpenCV 4.x names)
 #   - fail hard on missing critical DLLs
-#   - verify with --version only (no extract / no temp-tree copies)
+#   - verify with --version and automated extraction/hybrid contract tests
 #   - version comes from CMakeLists.txt, not a stale constant
 #
 # Artifacts:
@@ -28,7 +28,7 @@ name: Build Windows Release
 
 on:
   push:
-    branches: [main, roi-patch]
+    branches: [main, roi-patch, roi-next]
     # Docs-only and Electron-helper-only changes skip the (long) package build.
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'installer/helper/**', 'installer/package-helper-*',
                    'licenses/*helper*', 'tests/**', '.github/workflows/build-helper.yml']
@@ -631,6 +631,20 @@ jobs:
           } finally {
             Pop-Location
           }
+
+      - name: Test packaged executable (existing CLI and Smart Copy)
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue) -or
+              -not (Get-Command ffprobe.exe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "test ffmpeg install failed" }
+          }
+          $exe = (Resolve-Path "build/package/AutoSlidesExtractor.exe").Path
+          python -I tests/electron_contract.py --full $exe
+          if ($LASTEXITCODE -ne 0) { throw "Existing extraction contract failed" }
+          python -I tests/smartcopy_contract.py --exe $exe
+          if ($LASTEXITCODE -ne 0) { throw "Native Smart Copy contract failed" }
 
       - name: Create ZIP archive
         if: inputs.release_archive == true

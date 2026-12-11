@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Exercise the actual packaged ASE binary, not a surrogate renderer."""
+import argparse
+from fractions import Fraction
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def run(args, timeout=120, expect=0):
+    p = subprocess.run([str(x) for x in args], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=timeout)
+    if expect is not None and p.returncode != expect:
+        raise AssertionError(f"{args}: exit {p.returncode}, expected {expect}\n"
+                             f"{p.stdout[-8000:]!r}\n{p.stderr[-8000:]!r}")
+    return p
+
+
+def ffmpeg(*args):
+    return run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", *args]).stdout
+
+
+def probe(path, *args):
+    return json.loads(run(["ffprobe", "-v", "error", *args, "-of", "json", path]).stdout)
+
+
+def frame_hashes(path):
+    raw = ffmpeg("-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough",
+                 "-enc_time_base", "demux", "-c:v", "rawvideo", "-pix_fmt", "yuv420p",
+                 "-threads", "1", "-f", "framehash", "-hash", "sha256", "-")
+    tb = None
+    frames = {}
+    for line in raw.decode("ascii").splitlines():
+        if line.startswith("#tb 0:"):
+            tb = Fraction(line.split(":", 1)[1].strip())
+        elif line and not line.startswith("#"):
+            stream, dts, pts, duration, size, digest = (v.strip() for v in line.split(","))
+            assert tb is not None
+            t = int(pts) * tb
+            assert t not in frames, ("duplicate PTS", t)
+            frames[t] = digest
+    return frames
+
+
+def audio_hash(path):
+    return hashlib.sha256(ffmpeg("-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le",
+                                 "-f", "s16le", "-")).hexdigest()
+
+
+def fixture(root):
+    source = root / "mixed.mp4"
+    ffmpeg("-f", "lavfi", "-i",
+           "color=red:s=320x180:r=12:d=4[a];testsrc2=s=320x180:r=12:d=4[b];"
+           "color=white:s=320x180:r=12:d=4[c];[a][b][c]concat=n=3:v=1:a=0",
+           "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
+           "-c:v", "libx264", "-preset", "medium", "-profile:v", "high",
+           "-pix_fmt", "yuv420p", "-bf", "2", "-g", "12", "-keyint_min", "12",
+           "-sc_threshold", "0", "-x264-params", "open-gop=0",
+           "-video_track_timescale", "12000", "-c:a", "aac", "-b:a", "96k",
+           "-movflags", "+faststart", source)
+    return source
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True, type=Path)
+    args = parser.parse_args()
+    exe = args.exe.absolute()
+    assert exe.is_file(), exe
+    with tempfile.TemporaryDirectory(prefix="ASE-smartcopy-") as tmp:
+        root = Path(tmp).resolve()
+        source = fixture(root)
+        src = probe(source, "-show_streams", "-show_format")
+        video = next(s for s in src["streams"] if s["codec_type"] == "video")
+        assert video["has_b_frames"] > 0 and video["codec_tag_string"] == "avc1", video
+        duration = int(video["duration_ts"]) * Fraction(video["time_base"])
+        assert duration == 12, duration
+        roi = {"version": 2, "referenceWidth": 320, "referenceHeight": 180,
+               "includes": [[0, 0, 300, 180]], "exclusions": [[300, 0, 20, 180]]}
+        roi_path = root / "analysis-regions.json"
+        write_json(roi_path, roi)
+        motion = {"version": 1,
+                  "source": {"path": source.resolve().as_posix(), "size": source.stat().st_size,
+                             "mtimeMs": source.stat().st_mtime_ns // 1000000,
+                             "durationUs": int(duration * 1000000)},
+                  "analysisRegions": roi, "reviewed": True,
+                  "intervals": [{"startUs": 4000000, "endUs": 8000000}]}
+        motion_path = root / "motion-intervals.json"
+        write_json(motion_path, motion)
+        common = [exe, "--cli", "--json", "--video", source,
+                  "--ssim-threshold", "0.99", "--enable-downsampling", "true",
+                  "--downsample-width", "160", "--downsample-height", "90",
+                  "--analysis-regions", roi_path, "--write-timeline"]
+        out = root / "out"
+        export = ["--export-video", "--video-smart-copy", "--motion-map", motion_path,
+                  "--video-height", "0", "--video-audio", "copy", "--video-repeat", "0"]
+        result = run([*common, "--output", out, *export])
+        events = [json.loads(line) for line in result.stdout.decode("utf-8").splitlines()]
+        exported = [e for e in events if e["event"] == "video_exported"]
+        assert len(exported) == 1 and any(e["event"] == "done" for e in events), events
+        output = Path(exported[0]["path"])
+        assert output.is_file(), output
+        slide_dirs = [p for p in out.iterdir() if p.is_dir() and (p / "timeline.json").is_file()]
+        assert len(slide_dirs) == 1, slide_dirs
+        saved = json.loads((slide_dirs[0] / "analysis-regions.json").read_text(encoding="utf-8"))
+        assert saved == roi, (saved, roi)
+        got = next(s for s in probe(output, "-show_streams")["streams"] if s["codec_type"] == "video")
+        assert got["codec_tag_string"] == "avc3", got
+        assert (got["width"], got["height"]) == (320, 180), got
+        assert int(got["duration_ts"]) * Fraction(got["time_base"]) == duration, got
+        original_frames, output_frames = frame_hashes(source), frame_hashes(output)
+        expected = {t: h for t, h in original_frames.items() if 4 <= t < 8}
+        actual = {t: h for t, h in output_frames.items() if 4 <= t < 8}
+        assert len(expected) == 48 and actual == expected, "Copied motion differs in PTS or decoded pixels"
+        assert 48 < len(output_frames) < len(original_frames), (len(output_frames), len(original_frames))
+        assert audio_hash(source) == audio_hash(output), "Decoded audio differs"
+        print(f"Native Smart Copy: {len(original_frames)} -> {len(output_frames)} frames, "
+              "48 original motion frames pixel-identical, duration and decoded audio identical.", flush=True)
+
+        # A map that has not been reviewed must never authorize the export.
+        motion["reviewed"] = False
+        write_json(motion_path, motion)
+        failed_out = root / "unreviewed"
+        bad = run([*common, "--output", failed_out, *export], expect=None)
+        assert bad.returncode != 0 and not list(failed_out.rglob("*.mp4")), bad.stdout
+        assert b"unreviewed" in bad.stderr.lower(), bad.stderr
+        # A typo in the explicit mask path must not silently turn the mask off.
+        missing = root / "missing.json"
+        bad_args = [missing if x == roi_path else x for x in common]
+        missing_out = root / "missing-mask"
+        bad = run([*bad_args, "--output", missing_out], expect=None)
+        assert bad.returncode != 0 and not list(missing_out.rglob("*.jpg")), bad.stdout
+        print("Native rejection tests: unreviewed motion map and missing explicit mask.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
