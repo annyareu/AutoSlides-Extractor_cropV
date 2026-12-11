@@ -1,4 +1,5 @@
 #include "videoexporter.h"
+#include "smartcopyexporter.h"
 #include "timelinemetadata.h"
 #include "imageiohelper.h"
 #include "naturalsorter.h"
@@ -334,6 +335,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                                               const VideoExportOptions& options,
                                               const ProgressFn& progress)
 {
+    if (options.smartCopy)
+        return SmartCopyExporter::exportFolder(slidesDir, outputPath, options, progress);
     VideoExportResult result;
     result.outputPath = outputPath;
     const QDir dir(slidesDir);

@@ -1,0 +1,386 @@
+// Restricted, fail-closed smart rendering: H.264 AVC1 -> AVC3 MP4, AAC copy.
+// B-frame GOPs are retained whole, with original PTS/DTS and VCL NAL bytes.
+// Sparse stills occupy existing decode-time slots. No full-video re-encode.
+#include "smartcopyexporter.h"
+#include "smartcopyplan.h"
+#include "motionmap.h"
+#include "timelinemetadata.h"
+#include "imageiohelper.h"
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QTemporaryFile>
+#include <QFileInfo>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <limits>
+#include <QByteArrayView>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/opt.h>
+#include <libswscale/swscale.h>
+}
+
+namespace {
+using SmartPlan::Time;
+struct InputDeleter { void operator()(AVFormatContext* p)const{avformat_close_input(&p);} };
+struct CodecDeleter { void operator()(AVCodecContext* p)const{avcodec_free_context(&p);} };
+struct PacketDeleter { void operator()(AVPacket* p)const{av_packet_free(&p);} };
+struct FrameDeleter { void operator()(AVFrame* p)const{av_frame_free(&p);} };
+using Input=std::unique_ptr<AVFormatContext,InputDeleter>;
+using Codec=std::unique_ptr<AVCodecContext,CodecDeleter>;
+using Packet=std::unique_ptr<AVPacket,PacketDeleter>;
+using Frame=std::unique_ptr<AVFrame,FrameDeleter>;
+using Sws=std::unique_ptr<SwsContext,decltype(&sws_freeContext)>;
+struct Output {
+    AVFormatContext* p=nullptr;
+    ~Output(){if(p){if(p->pb)avio_closep(&p->pb);avformat_free_context(p);}}
+};
+void require(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
+void avCheck(int code,const char* text){
+    if(code>=0)return;
+    char buf[AV_ERROR_MAX_STRING_SIZE]={};
+    av_strerror(code,buf,sizeof(buf));
+    throw std::runtime_error(std::string(text)+": "+buf);
+}
+Input openInput(const QString& path){
+    AVFormatContext* raw=nullptr;
+    const int ret=avformat_open_input(&raw,path.toUtf8().constData(),nullptr,nullptr);
+    Input p(raw);avCheck(ret,"Open media");
+    avCheck(avformat_find_stream_info(p.get(),nullptr),"Read media streams");return p;
+}
+struct Nal {const uint8_t* bytes;int length;int type()const{return bytes[0]&31;}};
+std::vector<Nal> avccNals(const uint8_t* data,int size){
+    std::vector<Nal> out;
+    int pos=0;
+    while(pos<size){
+        require(size-pos>=4,"Truncated AVC NAL length");
+        const uint32_t n=(uint32_t(data[pos])<<24)|(uint32_t(data[pos+1])<<16)|
+                         (uint32_t(data[pos+2])<<8)|data[pos+3];
+        pos+=4;require(n>0&&n<=uint32_t(size-pos),"Invalid AVC NAL length");
+        out.push_back({data+pos,int(n)});pos+=int(n);
+    }
+    require(!out.empty(),"Empty AVC access unit");return out;
+}
+void appendNal(QByteArray& out,const uint8_t* data,int n){
+    const char prefix[4]={char(uint32_t(n)>>24),char(uint32_t(n)>>16),char(uint32_t(n)>>8),char(n)};
+    out.append(prefix,4);out.append(reinterpret_cast<const char*>(data),n);
+}
+bool hasType(const std::vector<Nal>& n,int t){
+    return std::any_of(n.begin(),n.end(),[&](const Nal& x){return x.type()==t;});
+}
+std::vector<QByteArray> parameters(const AVCodecParameters* p){
+    const uint8_t* d=p->extradata;const int n=p->extradata_size;
+    require(d&&n>=7&&d[0]==1&&(d[4]&3)==3,"Only four-byte AVC length prefixes supported");
+    int i=6;std::vector<QByteArray> sets;
+    auto read=[&](int count,int type){
+        require(count>0,"Missing AVC parameter sets");
+        while(count--){
+            require(n-i>=2,"Truncated AVC configuration");
+            int len=int(d[i])*256+d[i+1];i+=2;
+            require(len>0&&len<=n-i&&(d[i]&31)==type,"Invalid AVC parameter set");
+            sets.emplace_back(reinterpret_cast<const char*>(d+i),len);i+=len;
+        }
+    };
+    read(d[5]&31,7);require(i<n,"Missing PPS");read(d[i++],8);return sets;
+}
+void checkSourceNals(const std::vector<Nal>& n,const std::vector<QByteArray>& sets){
+    require(std::any_of(n.begin(),n.end(),[](auto x){return x.type()>=1&&x.type()<=5;}),
+            "Access unit contains no coded picture");
+    for(auto x:n)if(x.type()==7||x.type()==8){
+        const QByteArrayView b(reinterpret_cast<const char*>(x.bytes),x.length);
+        require(std::any_of(sets.begin(),sets.end(),[&](const QByteArray& p){return QByteArrayView(p)==b;}),
+                "Source parameter sets change inside the video");
+    }
+}
+struct Digest {
+    QCryptographicHash hash{QCryptographicHash::Sha256};
+    qint64 count=0;
+    void stamp(const AVPacket& p){
+        hash.addData(QByteArray::number(p.pts)+":"+QByteArray::number(p.dts)+":");
+        ++count;
+    }
+    void bytes(const uint8_t* p,int n){
+        hash.addData(QByteArray::number(n)+":");
+        hash.addData(QByteArrayView(reinterpret_cast<const char*>(p),n));
+    }
+    void audio(const AVPacket& p){stamp(p);bytes(p.data,p.size);}
+    void video(const AVPacket& p,const std::vector<Nal>& n){
+        stamp(p);for(auto x:n)if(x.type()!=7&&x.type()!=8&&x.type()!=9)bytes(x.bytes,x.length);
+    }
+};
+bool equalDigest(Digest& a,Digest& b){return a.count==b.count&&a.hash.result()==b.hash.result();}
+const char* profileName(int profile){
+    switch(profile&255){case 66:return "baseline";case 77:return "main";case 100:return "high";default:return nullptr;}
+}
+struct StillEncoder {
+    Codec codec;Frame frame;Packet packet;Sws sws{nullptr,sws_freeContext};
+    int cached=-1;int width=0,height=0;
+    StillEncoder(const AVStream* v,int crf){
+        const auto* p=v->codecpar;
+        const AVCodec* enc=avcodec_find_encoder_by_name("libx264");
+        require(enc,"Smart Copy needs libx264");
+        codec.reset(avcodec_alloc_context3(enc));frame.reset(av_frame_alloc());packet.reset(av_packet_alloc());
+        require(codec&&frame&&packet,"Cannot allocate still encoder");
+        width=p->width;height=p->height;
+        codec->width=width;codec->height=height;codec->pix_fmt=AV_PIX_FMT_YUV420P;
+        codec->time_base=v->time_base;
+        codec->framerate=v->avg_frame_rate.num>0&&v->avg_frame_rate.den>0?v->avg_frame_rate:AVRational{25,1};
+        codec->sample_aspect_ratio={1,1};codec->thread_count=1;codec->gop_size=1;codec->max_b_frames=0;
+        codec->color_range=p->color_range;codec->colorspace=p->color_space;
+        codec->color_primaries=p->color_primaries;codec->color_trc=p->color_trc;
+        codec->chroma_sample_location=p->chroma_location;
+        avCheck(av_opt_set(codec->priv_data,"preset","medium",0),"Set x264 preset");
+        avCheck(av_opt_set(codec->priv_data,"tune","zerolatency",0),"Set x264 low-delay mode");
+        avCheck(av_opt_set(codec->priv_data,"profile",profileName(p->profile),0),"Set x264 profile");
+        avCheck(av_opt_set_double(codec->priv_data,"crf",crf,0),"Set CRF");
+        avCheck(av_opt_set(codec->priv_data,"x264-params",
+            "keyint=1:min-keyint=1:scenecut=0:bframes=0:repeat-headers=1:annexb=0:open-gop=0",0),
+            "Set closed IDR encoding");
+        avCheck(avcodec_open2(codec.get(),enc,nullptr),"Open still encoder");
+        frame->width=width;frame->height=height;frame->format=AV_PIX_FMT_YUV420P;
+        avCheck(av_frame_get_buffer(frame.get(),0),"Allocate still frame");
+        sws.reset(sws_getContext(width,height,AV_PIX_FMT_BGR24,width,height,AV_PIX_FMT_YUV420P,
+                                  SWS_BICUBIC,nullptr,nullptr,nullptr));
+        require(bool(sws),"Cannot convert still image");
+        const int cs=p->color_space==AVCOL_SPC_BT470BG||p->color_space==AVCOL_SPC_SMPTE170M?
+            SWS_CS_ITU601:SWS_CS_ITU709;
+        const int* coeff=sws_getCoefficients(cs);
+        avCheck(sws_setColorspaceDetails(sws.get(),coeff,1,coeff,0,0,1<<16,1<<16),"Set color conversion");
+    }
+    QByteArray encode(const QString& file,int index,Time pts){
+        if(cached!=index){
+            const auto im=ImageIOHelper::imreadUnicode(file);
+            require(!im.empty()&&im.cols==width&&im.rows==height,"Smart Copy requires full-size, uncropped slide images");
+            avCheck(av_frame_make_writable(frame.get()),"Prepare still frame");
+            const uint8_t* data[4]={im.data,nullptr,nullptr,nullptr};int stride[4]={int(im.step),0,0,0};
+            require(sws_scale(sws.get(),data,stride,0,height,frame->data,frame->linesize)==height,"Convert still");
+            cached=index;
+        }
+        frame->pts=pts;frame->pict_type=AV_PICTURE_TYPE_I;
+        avCheck(avcodec_send_frame(codec.get(),frame.get()),"Send still frame");
+        av_packet_unref(packet.get());
+        avCheck(avcodec_receive_packet(codec.get(),packet.get()),"Receive immediate IDR");
+        require(packet->pts==pts,"Still encoder changed PTS");
+        const auto n=avccNals(packet->data,packet->size);
+        require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Still lacks independent AVC headers");
+        QByteArray result(reinterpret_cast<const char*>(packet->data),packet->size);
+        av_packet_unref(packet.get());
+        require(avcodec_receive_packet(codec.get(),packet.get())==AVERROR(EAGAIN),"Still encoder buffered extra packets");
+        return result;
+    }
+};
+}
+
+VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const QString& outputPath,
+    const VideoExportOptions& options,const VideoExporter::ProgressFn& progress)
+{
+    VideoExportResult result;result.outputPath=outputPath;
+    bool cancelled=false;
+    auto report=[&](double f){if(progress&&!progress(std::clamp(f,0.,1.))){
+        cancelled=true;throw std::runtime_error("Cancelled");}};
+    try{
+        require(options.targetHeight==0&&options.audioMode==VideoExportOptions::AudioMode::Copy,
+                "Smart Copy requires original resolution and Copy original audio");
+        require(options.crf>=0&&options.crf<=51&&options.repeatSeconds>=0,"Invalid export settings");
+        require(!QFileInfo::exists(outputPath),"Smart Copy requires a new output file; existing files are not overwritten");
+        TimelineData timeline;
+        require(TimelineMetadata::load(slidesDir,timeline)&&!timeline.sourcePath.isEmpty(),"Missing source timeline");
+        const QString source=QFileInfo(timeline.sourcePath).canonicalFilePath();
+        require(!source.isEmpty(),"Recorded source video is unavailable");
+        require(options.audioSourcePath.isEmpty()||QFileInfo(options.audioSourcePath).canonicalFilePath()==source,
+                "Smart Copy uses the recorded video's original audio");
+        auto in=openInput(source);
+        require(in->start_time==0&&in->iformat&&std::strstr(in->iformat->name,"mp4"),
+                "Smart Copy currently supports zero-origin MP4");
+        int vi=-1;
+        for(unsigned i=0;i<in->nb_streams;++i){
+            const auto* p=in->streams[i]->codecpar;
+            if(p->codec_type==AVMEDIA_TYPE_VIDEO){require(vi<0,"Multiple video streams unsupported");vi=int(i);}
+            else require(p->codec_type==AVMEDIA_TYPE_AUDIO&&p->codec_id==AV_CODEC_ID_AAC,
+                         "Only one H.264 video and optional AAC audio streams supported");
+        }
+        require(vi>=0,"No source video");
+        const AVStream* v=in->streams[vi];const auto* p=v->codecpar;
+        const AVRational tb=v->time_base,us{1,1000000};const Time duration=v->duration;
+        require(p->codec_id==AV_CODEC_ID_H264&&p->codec_tag==MKTAG('a','v','c','1')&&
+                p->format==AV_PIX_FMT_YUV420P&&profileName(p->profile)&&p->width>0&&p->height>0&&
+                p->width%2==0&&p->height%2==0&&p->field_order==AV_FIELD_PROGRESSIVE&&
+                p->color_trc!=AVCOL_TRC_SMPTE2084&&p->color_trc!=AVCOL_TRC_ARIB_STD_B67&&
+                p->color_range!=AVCOL_RANGE_JPEG&&(!p->sample_aspect_ratio.num||
+                p->sample_aspect_ratio.num==p->sample_aspect_ratio.den),
+                "Unsupported video format (need progressive, square-pixel SDR H.264 AVC1 yuv420p)");
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+        require(!av_packet_side_data_get(p->coded_side_data,p->nb_coded_side_data,AV_PKT_DATA_DISPLAYMATRIX),
+                "Rotated video unsupported");
+#else
+        require(!av_stream_get_side_data(v,AV_PKT_DATA_DISPLAYMATRIX,nullptr),"Rotated video unsupported");
+#endif
+        require(v->start_time==0&&duration>0&&tb.num==1&&tb.den>0&&
+                std::abs(timeline.sourceStartTime)<1e-6&&
+                std::abs(timeline.sourceDuration-double(duration)*av_q2d(tb))<1.,
+                "Source/timeline clock differs");
+        const auto id=MotionMap::identity(source,av_rescale_q(duration,tb,us));
+        const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
+        QJsonObject oldRoi;
+        const auto marks=MotionMap::load(map,id,&oldRoi);
+        AnalysisRegions regions;
+        require(AnalysisRegions::load(slidesDir,regions)&&oldRoi==MotionMap::regionObject(regions),
+                "Analysis areas changed since motion review; review the map again");
+        std::vector<SmartPlan::Range> keep;
+        for(auto r:marks){
+            const Time a=std::max<Time>(0,av_rescale_q_rnd(r.start,us,tb,AV_ROUND_DOWN));
+            const Time b=std::min<Time>(duration,av_rescale_q_rnd(r.end,us,tb,AV_ROUND_UP));
+            if(a<b)keep.push_back({a,b});
+        }
+        const auto params=parameters(p);
+        QByteArray headers;for(const auto& n:params)appendNal(headers,reinterpret_cast<const uint8_t*>(n.constData()),int(n.size()));
+        std::vector<SmartPlan::Packet> stamps;
+        Packet packet(av_packet_alloc());require(bool(packet),"Cannot allocate packet");
+        int ret=0;
+        while((ret=av_read_frame(in.get(),packet.get()))>=0){
+            if(packet->stream_index==vi){
+                require(!av_packet_get_side_data(packet.get(),AV_PKT_DATA_NEW_EXTRADATA,nullptr)&&
+                        !av_packet_get_side_data(packet.get(),AV_PKT_DATA_PARAM_CHANGE,nullptr),"Changing AVC configuration unsupported");
+                const auto n=avccNals(packet->data,packet->size);checkSourceNals(n,params);
+                const bool idr=hasType(n,5);
+                require(!idr||(packet->flags&AV_PKT_FLAG_KEY),"Unmarked IDR");
+                require(packet->pts!=AV_NOPTS_VALUE&&packet->dts!=AV_NOPTS_VALUE,"Missing video timestamp");
+                stamps.push_back({packet->pts,packet->dts,packet->duration,idr});
+                if(stamps.size()%256==0)report(.1*std::clamp(double(packet->pts)/duration,0.,1.));
+            }
+            av_packet_unref(packet.get());
+        }
+        require(ret==AVERROR_EOF,"Source packet scan failed");
+        QStringList images;
+        std::map<Time,int> slideTimes;
+        for(const auto& segment:VideoExporter::buildSegments(timeline,slidesDir)){
+            if(segment.file.isEmpty())continue;
+            require(QFileInfo(segment.file).fileName()==segment.file&&!segment.file.contains('/')&&!segment.file.contains('\\'),
+                    "Unsafe slide name in timeline");
+            require(std::isfinite(segment.start),"Invalid slide timestamp");
+            const Time t=std::max<Time>(0,av_rescale_q(std::llround(segment.start*1e6),us,tb));
+            if(t>=duration)continue;
+            int index=images.indexOf(segment.file);
+            if(index<0){index=int(images.size());images.append(segment.file);}
+            slideTimes[t]=index;
+        }
+        const auto plan=SmartPlan::build(stamps,duration,keep,slideTimes,
+                                        Time(options.repeatSeconds)*tb.den);
+        report(.1);
+        // Keep the requested output untouched until packet and clock validation succeeds.
+        QTemporaryFile temp(QDir(QFileInfo(outputPath).absolutePath()).filePath(".ase-smart-XXXXXX.mp4"));
+        require(temp.open(),"Cannot create temporary output");temp.close();
+        Output out;
+        avCheck(avformat_alloc_output_context2(&out.p,nullptr,"mp4",temp.fileName().toUtf8().constData()),"Create MP4");
+        require(out.p,"Cannot allocate MP4");
+        out.p->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
+        std::vector<std::unique_ptr<Digest>> original(in->nb_streams);
+        for(unsigned i=0;i<in->nb_streams;++i){
+            const AVStream* from=in->streams[i];AVStream* to=avformat_new_stream(out.p,nullptr);
+            require(to,"Cannot allocate output stream");
+            avCheck(avcodec_parameters_copy(to->codecpar,from->codecpar),"Copy codec parameters");
+            to->time_base=from->time_base;to->disposition=from->disposition;
+            av_dict_copy(&to->metadata,from->metadata,0);
+            if(int(i)==vi)to->codecpar->codec_tag=MKTAG('a','v','c','3');
+            original[i]=std::make_unique<Digest>();
+        }
+        std::unique_ptr<StillEncoder> still;
+        if(std::any_of(plan.entries.begin(),plan.entries.end(),[](auto e){return !e.copy;}))
+            still=std::make_unique<StillEncoder>(v,options.crf);
+        avCheck(avio_open(&out.p->pb,temp.fileName().toUtf8().constData(),AVIO_FLAG_WRITE),"Open temporary MP4");
+        AVDictionary* mux=nullptr;
+        av_dict_set(&mux,"movflags","+faststart",0);av_dict_set(&mux,"use_editlist","1",0);
+        av_dict_set(&mux,"video_track_timescale",QByteArray::number(tb.den).constData(),0);
+        ret=avformat_write_header(out.p,&mux);av_dict_free(&mux);avCheck(ret,"Write MP4 header");
+        for(unsigned i=0;i<in->nb_streams;++i)
+            require(av_cmp_q(in->streams[i]->time_base,out.p->streams[i]->time_base)==0,"Muxer changed stream time base");
+        auto input=openInput(source);
+        require(input->nb_streams==in->nb_streams,"Source streams changed");
+        Packet encoded(av_packet_alloc());require(bool(encoded),"Cannot allocate output packet");
+        size_t k=0,frameIndex=0;
+        while((ret=av_read_frame(input.get(),packet.get()))>=0){
+            const unsigned stream=unsigned(packet->stream_index);
+            require(stream<original.size(),"Unexpected stream");
+            if(int(stream)!=vi){
+                original[stream]->audio(*packet);
+                packet->pos=-1;avCheck(av_interleaved_write_frame(out.p,packet.get()),"Copy original audio");
+            }else{
+                require(frameIndex<stamps.size(),"Source grew during scan");
+                const auto stamp=stamps[frameIndex++];
+                require(packet->pts==stamp.pts&&packet->dts==stamp.dts&&packet->duration==stamp.duration,
+                        "Source timestamps changed");
+                if(k<plan.entries.size()&&packet->dts==plan.entries[k].dts){
+                    const auto e=plan.entries[k++];
+                    QByteArray bytes;
+                    if(e.copy){
+                        const auto n=avccNals(packet->data,packet->size);
+                        original[stream]->video(*packet,n);
+                        // AVC3 permits parameter-set switches. Restore the original
+                        // decoder state at each IDR following any encoded stills.
+                        if(stamp.idr)bytes=headers;
+                        bytes.append(reinterpret_cast<const char*>(packet->data),packet->size);
+                    }else{
+                        bytes=still->encode(QDir(slidesDir).filePath(images.at(e.slide)),e.slide,e.pts);
+                    }
+                    av_packet_unref(encoded.get());
+                    require(bytes.size()<=std::numeric_limits<int>::max(),"Oversized packet");
+                    avCheck(av_new_packet(encoded.get(),int(bytes.size())),"Allocate video packet");
+                    std::memcpy(encoded->data,bytes.constData(),size_t(bytes.size()));
+                    if(e.copy)avCheck(av_packet_copy_props(encoded.get(),packet.get()),"Copy video packet properties");
+                    else encoded->flags=AV_PKT_FLAG_KEY;
+                    encoded->pts=e.pts;encoded->dts=e.dts;
+                    encoded->duration=(!e.copy&&k==plan.entries.size())?duration-e.pts:e.duration;
+                    encoded->stream_index=vi;encoded->pos=-1;
+                    avCheck(av_interleaved_write_frame(out.p,encoded.get()),"Write hybrid video");
+                }
+                if(frameIndex%256==0)report(.1+.65*double(frameIndex)/stamps.size());
+            }
+            av_packet_unref(packet.get());
+        }
+        require(ret==AVERROR_EOF&&k==plan.entries.size()&&frameIndex==stamps.size(),"Incomplete source copy");
+        avCheck(av_write_trailer(out.p),"Finalize MP4");avCheck(avio_closep(&out.p->pb),"Close MP4");
+        input.reset();report(.75);
+        auto check=openInput(temp.fileName());
+        require(check->nb_streams==in->nb_streams&&check->streams[vi]->duration==duration&&
+                check->streams[vi]->start_time==0&&check->streams[vi]->codecpar->width==p->width&&
+                check->streams[vi]->codecpar->height==p->height,"Output duration, geometry or stream count changed");
+        std::vector<std::unique_ptr<Digest>> finalHashes(in->nb_streams);
+        for(unsigned i=0;i<in->nb_streams;++i){
+            require(av_cmp_q(in->streams[i]->time_base,check->streams[i]->time_base)==0&&
+                    in->streams[i]->codecpar->codec_id==check->streams[i]->codecpar->codec_id,
+                    "Output stream parameters changed");
+            finalHashes[i]=std::make_unique<Digest>();
+        }
+        k=0;
+        while((ret=av_read_frame(check.get(),packet.get()))>=0){
+            const unsigned stream=unsigned(packet->stream_index);
+            require(stream<finalHashes.size(),"Unexpected output stream");
+            if(int(stream)==vi){
+                require(k<plan.entries.size(),"Unexpected video packet");
+                const auto e=plan.entries[k++];
+                require(packet->pts==e.pts&&packet->dts==e.dts,"Output video PTS/DTS changed");
+                const auto n=avccNals(packet->data,packet->size);
+                if(e.copy)finalHashes[stream]->video(*packet,n);
+                else require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Output still missing independent headers");
+                if(k%256==0)report(.75+.24*double(k)/plan.entries.size());
+            }else finalHashes[stream]->audio(*packet);
+            av_packet_unref(packet.get());
+        }
+        require(ret==AVERROR_EOF&&k==plan.entries.size(),"Incomplete output video");
+        for(unsigned i=0;i<in->nb_streams;++i)
+            require(equalDigest(*original[i],*finalHashes[i]),"Copied packet contents or timestamps differ");
+        check.reset();
+        require(MotionMap::identity(source,id.value("durationUs").toInteger())==id,"Source changed during export");
+        report(1.);
+        require(QFile::rename(temp.fileName(),outputPath),"Cannot publish verified MP4 (destination exists or write failed)");
+        result.ok=true;result.frames=int(plan.entries.size());result.durationSeconds=duration*av_q2d(tb);
+        result.audioInfo=in->nb_streams>1?QStringLiteral("copied (AAC, all tracks)"):QStringLiteral("none");
+        result.warnings<<QString("Smart Copy: %1 original video packets retained; ranges expanded to complete IDR GOPs. Packet content and PTS/DTS verified.")
+            .arg(original[vi]->count);
+        result.warnings<<QStringLiteral("Experimental AVC3 output: decoded-pixel equality and player compatibility must be tested separately.");
+    }catch(const std::exception& e){result.error=QString::fromUtf8(e.what());result.cancelled=cancelled;}
+    return result;
+}

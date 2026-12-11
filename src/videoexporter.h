@@ -18,6 +18,8 @@ struct VideoExportOptions {
 
     int targetHeight = 1080;    // canvas height; 0 = size of the slides themselves
     int crf = 23;               // x264 constant quality (lower = better/larger)
+    bool smartCopy = false;     // Explicit opt-in; reviewed motion intervals only
+    QString motionMapPath;      // Empty = recorded source/slides sidecar
     int repeatSeconds = 120;    // re-send the current slide this often; 0 = only at changes
 
     AudioMode audioMode = AudioMode::Aac;

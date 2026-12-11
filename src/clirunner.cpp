@@ -544,6 +544,10 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         QStringLiteral("After extraction (and post-processing), also write <output>/<name>.mp4: "
                        "the slides as a video, following the timeline, with the input video's "
                        "audio. Implies --write-timeline."));
+    QCommandLineOption smartCopyOpt(QStringLiteral("video-smart-copy"),
+        QStringLiteral("Use reviewed motion intervals; preserve original H.264/AAC packets. Experimental."));
+    QCommandLineOption motionMapOpt(QStringLiteral("motion-map"),
+        QStringLiteral("Explicit reviewed motion-intervals.json for Smart Copy."), QStringLiteral("path"));
     QCommandLineOption videoHeightOpt(QStringLiteral("video-height"),
         QStringLiteral("Video height in pixels (e.g. 1080, 720, 480); 0 = slide size. Slides are "
                        "never scaled up. Default: 1080."), QStringLiteral("px"));
@@ -618,6 +622,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     parser.addOption(pdfHeightOpt);
     parser.addOption(pdfQualityOpt);
     parser.addOption(exportVideoOpt);
+    parser.addOption(smartCopyOpt);
+    parser.addOption(motionMapOpt);
     parser.addOption(videoHeightOpt);
     parser.addOption(videoCrfOpt);
     parser.addOption(videoRepeatOpt);
@@ -890,6 +896,13 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         return false;
     }
     m_videoOptions = VideoExportOptions();
+    m_videoOptions.smartCopy = parser.isSet(smartCopyOpt);
+    if ((m_videoOptions.smartCopy && (!m_exportVideo || m_config.compatibleMode)) ||
+        (parser.isSet(motionMapOpt) && !m_videoOptions.smartCopy)) {
+        *errorOut = QStringLiteral("--video-smart-copy requires --export-video in desktop mode; --motion-map requires Smart Copy");
+        return false;
+    }
+    if (parser.isSet(motionMapOpt)) m_videoOptions.motionMapPath = parser.value(motionMapOpt);
     if (parser.isSet(videoAudioOpt)) {
         const QString mode = parser.value(videoAudioOpt).trimmed().toLower();
         if (mode != QLatin1String("aac") && mode != QLatin1String("opus") && mode != QLatin1String("compress")
@@ -925,6 +938,15 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     if (compressFlags && !VideoExportOptions::isCompressed(audioMode)) {
         *errorOut = QStringLiteral("--video-audio-bitrate/-channels/-rate only apply to --video-audio aac or opus");
         return false;
+    }
+    if (m_videoOptions.smartCopy) {
+        if ((parser.isSet(videoHeightOpt) && m_videoOptions.targetHeight != 0) ||
+            (parser.isSet(videoAudioOpt) && audioMode != VideoExportOptions::AudioMode::Copy) || compressFlags) {
+            *errorOut = QStringLiteral("Smart Copy requires original size and original audio");
+            return false;
+        }
+        m_videoOptions.targetHeight = 0;
+        m_videoOptions.audioMode = VideoExportOptions::AudioMode::Copy;
     }
     if (parser.isSet(videoAudioRateOpt) && audioMode == VideoExportOptions::AudioMode::Opus) {
         *errorOut = QStringLiteral("--video-audio-rate does not apply to opus (always 48 kHz)");

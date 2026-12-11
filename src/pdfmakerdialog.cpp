@@ -187,6 +187,9 @@ QWidget* PdfMakerDialog::createVideoPage()
         }
     }
     layout->addLayout(videoRow);
+    m_videoSmartCopy = new QCheckBox("Keep marked motion (Smart Copy; original resolution and audio)", page);
+    m_videoSmartCopy->setToolTip("Use the recorded source and saved Motion Review map. Experimental H.264 AVC1 / AAC MP4 only. Unsupported files are rejected, never silently re-encoded.");
+    layout->addWidget(m_videoSmartCopy);
 
     QFrame* separator = new QFrame(page);
     separator->setFrameShape(QFrame::HLine);
@@ -367,6 +370,13 @@ void PdfMakerDialog::connectSignals()
                 chooseAudioSource(item->data(Qt::UserRole).toString());
             }
         }
+    });
+    connect(m_videoSmartCopy, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked) {
+            m_videoResolutionComboBox->setCurrentIndex(m_videoResolutionComboBox->findData(0));
+            m_audioModeComboBox->setCurrentIndex(m_audioModeComboBox->findData("copy"));
+        }
+        updateAudioControls();
     });
     for (QComboBox* c : {m_videoResolutionComboBox, m_videoQualityComboBox, m_videoRepeatComboBox,
                          m_audioModeComboBox, m_audioBitrateComboBox, m_audioChannelsComboBox,
@@ -974,6 +984,7 @@ void PdfMakerDialog::applyVideoOptionsToUi(const VideoExportOptions& o)
 VideoExportOptions PdfMakerDialog::videoOptionsFromUi() const
 {
     VideoExportOptions o;
+    o.smartCopy = m_videoSmartCopy->isChecked();
     o.targetHeight = m_videoResolutionComboBox->currentData().toInt();
     o.crf = m_videoQualityComboBox->currentData().toInt();
     o.repeatSeconds = m_videoRepeatComboBox->currentData().toInt();
@@ -1003,7 +1014,10 @@ void PdfMakerDialog::populateBitrates(VideoExportOptions::AudioMode codec, int s
 void PdfMakerDialog::updateAudioControls()
 {
     const QString mode = m_audioModeComboBox->currentData().toString();
-    const bool compress = mode == "aac" || mode == "opus";
+    const bool smart = m_videoSmartCopy && m_videoSmartCopy->isChecked();
+    m_videoResolutionComboBox->setEnabled(!smart);
+    m_audioModeComboBox->setEnabled(!smart);
+    const bool compress = !smart && (mode == "aac" || mode == "opus");
     // Switching codec offers that codec's bitrates, starting at its default
     if (compress && mode != m_bitrateCodec) {
         const auto codec = VideoExportOptions::audioModeFromString(mode, VideoExportOptions::AudioMode::Aac);
@@ -1013,7 +1027,7 @@ void PdfMakerDialog::updateAudioControls()
              m_audioBitrateLabel, m_audioBitrateComboBox, m_audioChannelsLabel, m_audioChannelsComboBox}) {
         w->setEnabled(compress);
     }
-    const bool sampleRate = mode == "aac";
+    const bool sampleRate = !smart && mode == "aac";
     m_audioSampleRateLabel->setEnabled(sampleRate);
     m_audioSampleRateComboBox->setEnabled(sampleRate);
 }
@@ -1228,7 +1242,11 @@ void PdfMakerDialog::onMakeVideo()
 
         VideoExportOptions options = baseOptions;
         options.audioSourcePath = m_audioSources.value(folder);
-        if (options.audioSourcePath.isEmpty()) {
+        if (options.smartCopy) {
+            options.audioSourcePath = VideoExporter::recordedSourceVideo(folder);
+            options.targetHeight = 0;
+            options.audioMode = VideoExportOptions::AudioMode::Copy;
+        } else if (options.audioSourcePath.isEmpty()) {
             options.audioMode = VideoExportOptions::AudioMode::None;
         }
 

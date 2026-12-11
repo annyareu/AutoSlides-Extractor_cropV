@@ -132,6 +132,7 @@ private:
 
     // Video mode
     QTableWidget* m_videoTable = nullptr;
+    QCheckBox* m_videoSmartCopy = nullptr;
     QComboBox* m_videoResolutionComboBox = nullptr;
     QComboBox* m_videoQualityComboBox = nullptr;
     QComboBox* m_videoRepeatComboBox = nullptr;

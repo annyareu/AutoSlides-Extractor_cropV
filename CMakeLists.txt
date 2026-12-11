@@ -495,6 +495,7 @@ set(SOURCES
     src/pdfmakerdialog.cpp
     src/pdfexporter.cpp
     src/videoexporter.cpp
+    src/smartcopyexporter.cpp
     src/motiondecoder.cpp
     src/motionreview.cpp
     src/autocroptestpreviewwidget.cpp
