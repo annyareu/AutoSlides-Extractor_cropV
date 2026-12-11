@@ -315,7 +315,8 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake",
             "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET",
-            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR",
+            "-DAUTOSLIDES_REGION_TESTS=ON"
           )
           Write-Host "cmake $($cmakeArgs -join ' ')"
           & cmake @cmakeArgs
@@ -325,6 +326,11 @@ jobs:
         run: |
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Test analysis areas and mouse editing
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "analysis region tests failed" }
 
       - name: Package portable app
         run: |
