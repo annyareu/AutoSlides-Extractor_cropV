@@ -7,6 +7,7 @@
 #include <QMap>
 #include <vector>
 #include "phashcalculator.h"
+#include "analysisregions.h"
 #include "configmanager.h"  // AutoCropConfig
 
 /**
@@ -47,6 +48,7 @@ struct PostProcessingResult {
  * ssimThreshold <= 0 turns the check off (pHash alone decides).
  */
 struct DuplicateSSIMCheck {
+    AnalysisRegions regions;
     double ssimThreshold = 0.0;
     bool enableDownsampling = true;
     int downsampleWidth = 480;
@@ -173,7 +175,7 @@ private:
      * @param imageFiles List of image file paths
      * @return Map of file path to pHash
      */
-    QMap<QString, std::vector<uint8_t>> calculateHashes(const QStringList& imageFiles);
+    QMap<QString, std::vector<uint8_t>> calculateHashes(const QStringList& imageFiles, const AnalysisRegions& regions = {});
 
     /**
      * @brief Find and remove duplicate images
