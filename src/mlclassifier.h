@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <memory>
+#include "analysisregions.h"
 
 #ifdef ONNX_AVAILABLE
 #include <onnxruntime_cxx_api.h>
@@ -98,7 +99,7 @@ public:
      * @param imagePath Path to image file
      * @return Classification result with predicted class and probabilities
      */
-    ClassificationResult classifySingle(const QString& imagePath);
+    ClassificationResult classifySingle(const QString& imagePath, const AnalysisRegions& regions = {});
 
     /**
      * @brief Classify multiple images in batch
@@ -207,7 +208,7 @@ private:
      * @param inputTensor Output tensor data (1x3x256x256)
      * @return true if preprocessing successful
      */
-    bool preprocessImage(const QString& imagePath, std::vector<float>& inputTensor);
+    bool preprocessImage(const QString& imagePath, std::vector<float>& inputTensor, const AnalysisRegions& regions);
 
     /**
      * @brief Apply ImageNet normalization to image tensor
