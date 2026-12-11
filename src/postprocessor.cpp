@@ -66,10 +66,13 @@ PostProcessingResult PostProcessor::processDirectory(const QString& imageDir,
     // Calculate pHash for all images
     emit progressUpdated(0, imageFiles.size());
     QMap<QString, std::vector<uint8_t>> imageHashes = calculateHashes(imageFiles);
+    // Keep legacy full-frame hashes for the exclusion list and ML phases.
+    const auto duplicateHashes = duplicateCheck.regions.active()
+        ? calculateHashes(imageFiles, duplicateCheck.regions) : imageHashes;
 
     // Remove duplicates if enabled
     if (deleteRedundant) {
-        QStringList duplicates = removeDuplicates(imageHashes, hammingThreshold, duplicateCheck,
+        QStringList duplicates = removeDuplicates(duplicateHashes, hammingThreshold, duplicateCheck,
                                                   useApplicationTrash, baseOutputDir);
         m_movedToTrash.append(duplicates);
         result.removedByPHash += duplicates.size();
@@ -138,13 +141,23 @@ PostProcessingResult PostProcessor::processDirectory(const QString& imageDir,
     return result;
 }
 
-QMap<QString, std::vector<uint8_t>> PostProcessor::calculateHashes(const QStringList& imageFiles)
+QMap<QString, std::vector<uint8_t>> PostProcessor::calculateHashes(const QStringList& imageFiles, const AnalysisRegions& regions)
 {
     QMap<QString, std::vector<uint8_t>> hashes;
     int current = 0;
 
     for (const QString& filePath : imageFiles) {
-        std::vector<uint8_t> hash = PHashCalculator::calculatePHash(filePath);
+        std::vector<uint8_t> hash;
+        if (regions.active()) {
+            try {
+                const cv::Mat source = ImageIOHelper::imreadUnicode(filePath, cv::IMREAD_COLOR);
+                hash = PHashCalculator::calculatePHash(regions.comparisonImage(source));
+            } catch (const std::exception& e) {
+                qWarning() << "Skipping incompatible analysis image:" << filePath << e.what();
+            }
+        } else {
+            hash = PHashCalculator::calculatePHash(filePath);
+        }
         if (!hash.empty()) {
             hashes[filePath] = hash;
         }
@@ -171,9 +184,13 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
         auto it = prepared.find(path);
         if (it == prepared.end()) {
             cv::Mat image = ImageIOHelper::imreadUnicode(path, cv::IMREAD_COLOR);
-            it = prepared.insert(path, SSIMCalculator::prepareForSSIM(
-                image, duplicateCheck.enableDownsampling,
-                duplicateCheck.downsampleWidth, duplicateCheck.downsampleHeight));
+            try {
+                it = prepared.insert(path, duplicateCheck.regions.prepareSSIM(
+                    image, duplicateCheck.enableDownsampling,
+                    duplicateCheck.downsampleWidth, duplicateCheck.downsampleHeight));
+            } catch (const std::exception&) {
+                it = prepared.insert(path, cv::Mat());
+            }
         }
         return it.value();
     };
@@ -206,8 +223,10 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
                 if (duplicateCheck.ssimThreshold > 0.0) {
                     const cv::Mat a = preparedImage(file1);
                     const cv::Mat b = preparedImage(file2);
+                    if (a.empty() || b.empty()) continue;
+                    if (duplicateCheck.regions.active() && a.size() != b.size()) continue;
                     const double ssim = SSIMCalculator::globalSSIMFromGray(a, b);
-                    if (!a.empty() && !b.empty() && ssim < duplicateCheck.ssimThreshold) {
+                    if (ssim < duplicateCheck.ssimThreshold) {
                         qInfo() << "PostProcessor: kept" << QFileInfo(file2).fileName()
                                 << "- pHash distance" << distance << "to" << QFileInfo(file1).fileName()
                                 << "but SSIM" << ssim << "<" << duplicateCheck.ssimThreshold;
