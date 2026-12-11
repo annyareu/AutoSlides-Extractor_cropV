@@ -29,7 +29,8 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     auto* layout = new QVBoxLayout(&dialog);
     auto* help = new QLabel(
         "Drag a rectangle, then click Add Include or Add Exclude. "
-        "Green areas are analyzed; red areas are ignored. "
+        "Drag inside the selection to move it; drag its edges or handles to resize. "
+        "Double-click an area in the list to edit it. Green is included; red is excluded. "
         "Without includes, the whole frame is analyzed except exclusions. "
         "Saved screenshots retain the full frame.", &dialog);
     help->setWordWrap(true);
@@ -58,12 +59,16 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     list->setMinimumWidth(220);
     auto* addInclude = new QPushButton("Add Include Area", &dialog);
     auto* addExclude = new QPushButton("Add Exclude Area", &dialog);
+    auto* edit = new QPushButton("Edit Selected Area", &dialog);
+    auto* discard = new QPushButton("Discard Selection / Edit", &dialog);
     auto* remove = new QPushButton("Remove Selected Area", &dialog);
     auto* clear = new QPushButton("Clear All (Full Frame)", &dialog);
     side->addWidget(new QLabel("Analysis areas", &dialog));
     side->addWidget(list, 1);
     side->addWidget(addInclude);
     side->addWidget(addExclude);
+    side->addWidget(edit);
+    side->addWidget(discard);
     side->addWidget(remove);
     side->addWidget(clear);
     body->addLayout(side);
@@ -78,8 +83,10 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     AnalysisRegions draft = regions;
     QSize previewSize;
     QSize videoSize;
+    int editingRow = -1;
     std::unique_ptr<HardwareDecoder> decoder;
     auto refresh = [&] {
+        const int selectedRow = list->currentRow();
         list->clear();
         QVector<QRect> includes, excludes;
         auto fill = [&](const QVector<QRect>& source, QVector<QRect>& overlays, const QString& type) {
@@ -93,6 +100,11 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         fill(draft.includes, includes, "Include");
         fill(draft.exclusions, excludes, "Exclude");
         view->setAnalysisOverlays(includes, excludes);
+        if (selectedRow >= 0 && selectedRow < list->count()) list->setCurrentRow(selectedRow);
+        addInclude->setEnabled(editingRow < 0);
+        addExclude->setEnabled(editingRow < 0);
+        remove->setEnabled(editingRow < 0);
+        edit->setText(editingRow < 0 ? "Edit Selected Area" : "Save Area Changes");
         status->setText(QString("%1 include / %2 exclude. %3")
             .arg(draft.includes.size()).arg(draft.exclusions.size())
             .arg(draft.valid() ? (draft.active() ? "Full screenshots will be saved." : "Full frame analysis.")
@@ -109,9 +121,16 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
                                  "Use a screenshot of the complete video frame, without player controls or cropped edges.");
             return false;
         }
+        // Carry the current selection over to another preview of the same
+        // full-frame geometry, including an edit that has not been saved yet.
+        const QRect pending = view->selectionImageRect();
+        AnalysisRegions oldCoordinates;
+        oldCoordinates.referenceSize = previewSize;
         previewSize = pix.size();
         if (!draft.active()) draft.referenceSize = previewSize;
         view->setImage(pix);
+        if (pending.isValid())
+            view->setInitialSelection(oldCoordinates.scaledRect(pending, previewSize));
         refresh();
         return true;
     };
@@ -151,6 +170,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
             status->setText("Video preview unavailable. Try another time or load a full-frame screenshot.");
     };
     auto addArea = [&](bool include) {
+        if (editingRow >= 0) return;
         if (previewSize.isEmpty() || !view->hasSelection()) {
             QMessageBox::information(&dialog, "Select a rectangle", "Drag a rectangle on the preview first.");
             return;
@@ -179,7 +199,50 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     });
     QObject::connect(addInclude, &QPushButton::clicked, &dialog, [&] { addArea(true); });
     QObject::connect(addExclude, &QPushButton::clicked, &dialog, [&] { addArea(false); });
+    auto saveEdit = [&]() -> bool {
+        if (editingRow < 0) return true;
+        if (!view->hasSelection() || previewSize.isEmpty()) {
+            QMessageBox::information(&dialog, "Select a rectangle", "Adjust the selected area or discard the edit.");
+            return false;
+        }
+        AnalysisRegions previewCoordinates;
+        previewCoordinates.referenceSize = previewSize;
+        const QRect updated = previewCoordinates.scaledRect(view->selectionImageRect(), draft.referenceSize);
+        if (!updated.isValid()) return false;
+        if (editingRow < draft.includes.size()) draft.includes[editingRow] = updated;
+        else draft.exclusions[editingRow - draft.includes.size()] = updated;
+        editingRow = -1;
+        view->clearSelection();
+        refresh();
+        return true;
+    };
+    auto beginEdit = [&] {
+        if (editingRow >= 0) { saveEdit(); return; }
+        const int row = list->currentRow();
+        if (row < 0 || previewSize.isEmpty()) return;
+        if (view->hasSelection()) {
+            QMessageBox::information(&dialog, "Unassigned selection",
+                "Add the current rectangle or discard it before editing another area.");
+            return;
+        }
+        editingRow = row;
+        const QRect r = row < draft.includes.size() ? draft.includes[row]
+            : draft.exclusions[row - draft.includes.size()];
+        view->setInitialSelection(draft.scaledRect(r, previewSize));
+        refresh();
+        status->setText("Move or resize the selected area, then click Save Area Changes or Apply.");
+    };
+    QObject::connect(edit, &QPushButton::clicked, &dialog, [&] { beginEdit(); });
+    QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, [&](QListWidgetItem*) {
+        if (editingRow < 0) beginEdit();
+    });
+    QObject::connect(discard, &QPushButton::clicked, &dialog, [&] {
+        editingRow = -1;
+        view->clearSelection();
+        refresh();
+    });
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        if (editingRow >= 0) return;
         const int row = list->currentRow();
         if (row < 0) return;
         if (row < draft.includes.size()) draft.includes.removeAt(row);
@@ -188,6 +251,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         refresh();
     });
     QObject::connect(clear, &QPushButton::clicked, &dialog, [&] {
+        editingRow = -1;
         draft.includes.clear();
         draft.exclusions.clear();
         view->clearSelection();
@@ -195,9 +259,10 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (!saveEdit()) return;
         if (view->hasSelection()) {
             QMessageBox::information(&dialog, "Unassigned rectangle",
-                "Click Add Include or Add Exclude for the current rectangle, or clear the selection.");
+                "Click Add Include or Add Exclude for the current rectangle, or discard the selection.");
             return;
         }
         if (!draft.valid() || (!videoSize.isEmpty() && !draft.matchesAspect(videoSize))) {
