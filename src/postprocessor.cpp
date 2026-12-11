@@ -13,6 +13,22 @@
 #include <QDebug>
 #include <memory>
 
+namespace {
+// Manual Review crops may have changed the live image geometry. Compare its
+// full-frame backup when available so ROI coordinates still refer to the
+// original image; never restore or rewrite the live file during analysis.
+QString analysisSourcePath(const QString& live, const AnalysisRegions& regions)
+{
+    if (!regions.active()) return live;
+    QDir root = QFileInfo(live).dir();
+    root.cdUp();
+    CropEntry entry;
+    if (CropManager::findEntryForLivePath(live, root.absolutePath(), entry))
+        return entry.getBackupPath(root.absolutePath());
+    return live;
+}
+}
+
 PostProcessor::PostProcessor(QObject *parent)
     : QObject(parent), m_totalProcessed(0)
 {
@@ -66,8 +82,8 @@ PostProcessingResult PostProcessor::processDirectory(const QString& imageDir,
     // Calculate pHash for all images
     emit progressUpdated(0, imageFiles.size());
     QMap<QString, std::vector<uint8_t>> imageHashes = calculateHashes(imageFiles);
-    // Keep legacy full-frame hashes for the exclusion list and ML phases.
-    const auto duplicateHashes = duplicateCheck.regions.active()
+    // The user-defined exclusion hash list retains its original full-frame semantics.
+    const auto duplicateHashes = deleteRedundant && duplicateCheck.regions.active()
         ? calculateHashes(imageFiles, duplicateCheck.regions) : imageHashes;
 
     // Remove duplicates if enabled
@@ -113,7 +129,8 @@ PostProcessingResult PostProcessor::processDirectory(const QString& imageDir,
                                                   mlAutoCropMaybeSlides,
                                                   autoCropConfig,
                                                   jpegQuality,
-                                                  &autoCroppedKept);
+                                                  &autoCroppedKept,
+                                                  duplicateCheck.regions);
         m_movedToTrash.append(mlRemoved);
         result.removedByML = mlRemoved.size();
         result.autoCroppedKept = autoCroppedKept.size();
@@ -150,7 +167,7 @@ QMap<QString, std::vector<uint8_t>> PostProcessor::calculateHashes(const QString
         std::vector<uint8_t> hash;
         if (regions.active()) {
             try {
-                const cv::Mat source = ImageIOHelper::imreadUnicode(filePath, cv::IMREAD_COLOR);
+                const cv::Mat source = ImageIOHelper::imreadUnicode(analysisSourcePath(filePath, regions), cv::IMREAD_COLOR);
                 hash = PHashCalculator::calculatePHash(regions.comparisonImage(source));
             } catch (const std::exception& e) {
                 qWarning() << "Skipping incompatible analysis image:" << filePath << e.what();
@@ -183,7 +200,7 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
     auto preparedImage = [&](const QString& path) -> cv::Mat {
         auto it = prepared.find(path);
         if (it == prepared.end()) {
-            cv::Mat image = ImageIOHelper::imreadUnicode(path, cv::IMREAD_COLOR);
+            cv::Mat image = ImageIOHelper::imreadUnicode(analysisSourcePath(path, duplicateCheck.regions), cv::IMREAD_COLOR);
             try {
                 it = prepared.insert(path, duplicateCheck.regions.prepareSSIM(
                     image, duplicateCheck.enableDownsampling,
@@ -322,7 +339,8 @@ QStringList PostProcessor::classifyAndRemove(const QMap<QString, std::vector<uin
                                             bool mlAutoCropMaybeSlides,
                                             const AutoCropConfig& autoCropConfig,
                                             int jpegQuality,
-                                            QStringList* outAutoCroppedKept)
+                                            QStringList* outAutoCroppedKept,
+                                            const AnalysisRegions& regions)
 {
     QStringList movedFiles;
 
@@ -363,11 +381,21 @@ QStringList PostProcessor::classifyAndRemove(const QMap<QString, std::vector<uin
     }
 
     // Classify all images
-    QVector<ClassificationResult> results = classifier.classifyBatch(imagePaths);
+    QVector<ClassificationResult> results;
+    if (!regions.active()) {
+        results = classifier.classifyBatch(imagePaths);
+    } else {
+        results.reserve(imagePaths.size());
+        for (const QString& live : imagePaths) {
+            ClassificationResult result = classifier.classifySingle(analysisSourcePath(live, regions), regions);
+            result.imagePath = live; // move only the live file, never its original backup
+            results.append(result);
+        }
+    }
 
     // Lazy detector: only built if we actually try auto-crop on a may_be_slide.
     std::unique_ptr<AutoCropDetector> autoCropDetector;
-    const bool canAutoCrop = mlAutoCropMaybeSlides
+    const bool canAutoCrop = !regions.active() && mlAutoCropMaybeSlides
                              && mlDeleteMaybeSlides
                              && !baseOutputDir.isEmpty()
                              && QDir(baseOutputDir).exists();
