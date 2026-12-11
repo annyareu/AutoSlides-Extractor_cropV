@@ -41,7 +41,7 @@ void HardwareDecoder::initializeFFmpeg()
     }
 }
 
-bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProperties)
+bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProperties, bool preferHardware)
 {
     close(); // Clean up any previous state
 
@@ -132,7 +132,7 @@ bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProper
     }
 
     // Try hardware acceleration first, fallback to software
-    if (!setupHardwareDecoder()) {
+    if (!preferHardware || !setupHardwareDecoder()) {
         if (!setupSoftwareDecoder()) {
             m_lastError = "Could not setup decoder";
             return false;
