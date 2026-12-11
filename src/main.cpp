@@ -20,7 +20,7 @@ void setApplicationProperties()
 #ifdef AUTOSLIDES_ELECTRON_HELPER
     QCoreApplication::setApplicationVersion(QStringLiteral(AUTOSLIDES_HELPER_VERSION));
 #else
-    QCoreApplication::setApplicationVersion(QStringLiteral("2.2.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("2.2.2"));
 #endif
     QCoreApplication::setOrganizationName(QStringLiteral("AutoSlidesExtractor"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("autoslidesextractor.com"));

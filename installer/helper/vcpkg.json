@@ -1,6 +1,6 @@
 {
   "name": "autoslides-extractor-helper",
-  "version": "2.2.0",
+  "version": "2.2.2",
   "description": "Runtime dependencies for compatible PNG extraction only",
   "dependencies": [
     { "name": "opencv4", "default-features": false, "features": ["png"] },
