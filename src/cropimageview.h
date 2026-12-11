@@ -28,7 +28,7 @@ public:
     /** Replaces the displayed image. Clears any selection. */
     void setImage(const QPixmap& pixmap);
 
-    /** When true, mouse drags draw / replace a selection rectangle. */
+    /** When true, draw, move or resize a selection rectangle with the mouse. */
     void setSelectionMode(bool enabled);
     bool selectionMode() const { return m_selectionMode; }
 
@@ -61,6 +61,14 @@ private:
     QRect widgetRectToImageRect(const QRect& wr) const;
     QRect imageRectToWidgetRect(const QRect& ir) const;
     QRect normalizedClampedWidgetRect(const QPoint& a, const QPoint& b) const;
+    enum Edge { LeftEdge = 1, RightEdge = 2, TopEdge = 4, BottomEdge = 8 };
+    enum class DragMode { Draw, Move, Resize };
+    int hitEdges(const QPoint& position) const;
+    void updateSelectionCursor(const QPoint& position);
+    void updateDrag(const QPoint& position);
+    DragMode m_dragMode = DragMode::Draw;
+    int m_dragEdges = 0;
+    QRect m_dragInitialRect;
 
     QPixmap m_pixmap;          // original (full-size) pixmap
     bool m_selectionMode = false;
