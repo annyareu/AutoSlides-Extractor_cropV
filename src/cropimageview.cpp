@@ -77,9 +77,11 @@ void CropImageView::clearSelection()
     update();
 }
 
-void CropImageView::setAnalysisOverlays(const QVector<QRect>& includes, const QVector<QRect>& exclusions)
+void CropImageView::setAnalysisOverlays(const QVector<QRect>& includes, const QVector<QRect>& exclusions,
+                                        int editingRow)
 {
     m_analysisOverlayMode = true;
+    m_analysisEditingRow = editingRow;
     m_includeOverlays = includes;
     m_excludeOverlays = exclusions;
     update();
@@ -208,28 +210,33 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
     };
 
     if (m_analysisOverlayMode) {
+        // Render the live selection in place of the old rectangle while editing.
+        auto areaRect = [&](const QVector<QRect>& regions, int i, int offset) {
+            return (m_analysisEditingRow == offset + i
+                        ? overlayWidget : imageRectToWidgetRect(regions[i])).intersected(display);
+        };
         QRegion usable;
         if (m_includeOverlays.isEmpty()) usable = QRegion(display);
-        for (const QRect& r : m_includeOverlays)
-            usable = usable.united(QRegion(imageRectToWidgetRect(r).intersected(display)));
-        for (const QRect& r : m_excludeOverlays)
-            usable = usable.subtracted(QRegion(imageRectToWidgetRect(r).intersected(display)));
+        for (int i = 0; i < m_includeOverlays.size(); ++i)
+            usable = usable.united(QRegion(areaRect(m_includeOverlays, i, 0)));
+        for (int i = 0; i < m_excludeOverlays.size(); ++i)
+            usable = usable.subtracted(QRegion(areaRect(m_excludeOverlays, i, int(m_includeOverlays.size()))));
         p.save();
         p.setClipRegion(QRegion(display).subtracted(usable));
         p.fillRect(display, QColor(0, 0, 0, 100));
         p.restore();
-        auto drawRegions = [&](const QVector<QRect>& regions, const QColor& color, const QString& prefix) {
+        auto drawRegions = [&](const QVector<QRect>& regions, const QColor& color, const QString& prefix, int offset) {
             p.setPen(QPen(color, 2));
             for (int i = 0; i < regions.size(); ++i) {
-                const QRect r = imageRectToWidgetRect(regions[i]).intersected(display);
+                const QRect r = areaRect(regions, i, offset);
                 if (r.isEmpty()) continue;
                 p.drawRect(r.adjusted(0, 0, -1, -1));
                 p.drawText(r.adjusted(5, 3, -3, -3), Qt::AlignLeft | Qt::AlignTop,
                            prefix + QString::number(i + 1));
             }
         };
-        drawRegions(m_includeOverlays, QColor(30, 210, 95), QStringLiteral("Include "));
-        drawRegions(m_excludeOverlays, QColor(245, 70, 70), QStringLiteral("Exclude "));
+        drawRegions(m_includeOverlays, QColor(30, 210, 95), QStringLiteral("Include "), 0);
+        drawRegions(m_excludeOverlays, QColor(245, 70, 70), QStringLiteral("Exclude "), int(m_includeOverlays.size()));
         if (!overlayWidget.isEmpty()) {
             QPen pen(QColor(33, 150, 243), 2, Qt::DashLine);
             p.setPen(pen);
