@@ -28,7 +28,7 @@ name: Build Windows Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, roi-patch]
     # Docs-only and Electron-helper-only changes skip the (long) package build.
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'installer/helper/**', 'installer/package-helper-*',
                    'licenses/*helper*', 'tests/**', '.github/workflows/build-helper.yml']
@@ -329,6 +329,14 @@ jobs:
 
       - name: Test analysis areas and mouse editing
         run: |
+          $bins = @(
+            "$env:QT_ROOT_DIR/bin",
+            "$env:GITHUB_WORKSPACE/build/vcpkg_installed/$env:VCPKG_TRIPLET/bin",
+            "$env:GITHUB_WORKSPACE/vcpkg_installed/$env:VCPKG_TRIPLET/bin",
+            "C:/vcpkg/installed/$env:VCPKG_TRIPLET/bin"
+          ) | Where-Object { Test-Path $_ }
+          $env:PATH = ($bins -join ";") + ";" + $env:PATH
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$env:QT_ROOT_DIR/plugins/platforms"
           ctest --test-dir build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw "analysis region tests failed" }
 
