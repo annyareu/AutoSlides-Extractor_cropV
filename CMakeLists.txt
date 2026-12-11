@@ -672,3 +672,21 @@ if(UNIX AND NOT APPLE)
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/AutoSlidesExtractor/licenses
         RENAME LICENSE-MIT.txt)
 endif()
+
+
+# Optional regression tests; use existing Qt/OpenCV dependencies.
+option(AUTOSLIDES_REGION_TESTS "Build analysis-region and crop interaction tests" OFF)
+if(AUTOSLIDES_REGION_TESTS)
+    enable_testing()
+    qt6_add_executable(AutoSlidesRegionTests
+        tests/analysisregions_test.cpp
+        src/cropimageview.cpp src/cropimageview.h
+        src/ssimcalculator.cpp src/ssimcalculator.h
+        src/memoryoptimizer.cpp
+    )
+    target_include_directories(AutoSlidesRegionTests PRIVATE src ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(AutoSlidesRegionTests PRIVATE Qt6::Core Qt6::Widgets Qt6::Gui ${OpenCV_LIBS})
+    set_target_properties(AutoSlidesRegionTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+    add_test(NAME analysis_regions_and_mouse COMMAND AutoSlidesRegionTests)
+    set_tests_properties(analysis_regions_and_mouse PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
