@@ -83,9 +83,23 @@ struct AnalysisRegions {
             .intersected(QRect(QPoint(0, 0), target));
     }
 
+    // Convert a selection made on a full-frame screenshot to actual video
+    // coordinates once, before extraction and writing the result metadata.
+    AnalysisRegions toFrameSize(const QSize& target) const {
+        if (!active()) return {};
+        if (!valid() || !matchesAspect(target))
+            throw std::runtime_error("Analysis areas do not match the video frame aspect ratio");
+        AnalysisRegions mapped;
+        mapped.referenceSize = target;
+        for (const QRect& r : includes) mapped.includes.append(scaledRect(r, target));
+        for (const QRect& r : exclusions) mapped.exclusions.append(scaledRect(r, target));
+        if (!mapped.valid()) throw std::runtime_error("No analysis pixels remain at the video resolution");
+        return mapped;
+    }
+
     QRect effectiveBounds(const QSize& size) const {
-        if (!valid() || !matchesAspect(size)) {
-            throw std::runtime_error("Analysis area is invalid or does not match the full frame aspect ratio");
+        if (!valid() || referenceSize != size) {
+            throw std::runtime_error("Analysis area is invalid or does not match the full frame dimensions");
         }
         if (includes.isEmpty()) return QRect(QPoint(0, 0), size);
         QRect bounds;
@@ -135,8 +149,11 @@ struct AnalysisRegions {
     cv::Mat prepareSSIM(const cv::Mat& source, bool downsample, int width, int height) const {
         if (!active() || source.empty())
             return SSIMCalculator::prepareForSSIM(source, downsample, width, height);
-        if (exclusions.isEmpty() && includes.size() <= 1)
-            return SSIMCalculator::prepareForSSIM(comparisonImage(source), downsample, width, height);
+        if (exclusions.isEmpty() && includes.size() <= 1) {
+            cv::Mat gray = SSIMCalculator::prepareForSSIM(comparisonImage(source), downsample, width, height);
+            if (gray.total() < 16) throw std::runtime_error("Analysis area is too small at the selected resolution");
+            return gray;
+        }
         const QSize size(source.cols, source.rows);
         const QRect bounds = effectiveBounds(size);
         cv::Mat mask = inclusionMask(size, bounds);
