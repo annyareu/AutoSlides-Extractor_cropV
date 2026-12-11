@@ -258,14 +258,27 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
 
         m_sharedQueue.reset();
 
-        // Prepare output directory
-        QString outputDir = createOutputDirectory(video->filePath, m_config.outputDirectory);
-        video->outputDirectory = outputDir;  // Store for post-processing
-        if (video->analysisRegions.active() && !video->analysisRegions.matchesAspect(QSize(videoInfo.width, videoInfo.height))) {
-            throw std::runtime_error("Analysis areas do not match the video frame aspect ratio");
+        // Freeze the geometry at the full decoded frame dimensions. A loaded
+        // screenshot may be smaller than the source, but output metadata must
+        // describe the actual video pixels, not the preview pixels.
+        const AnalysisRegions regions = video->analysisRegions.toFrameSize(QSize(videoInfo.width, videoInfo.height));
+        if (regions.active()) {
+            const cv::Mat sample(videoInfo.height, videoInfo.width, CV_8UC3, cv::Scalar::all(0));
+            regions.prepareSSIM(sample, m_config.enableDownsampling, m_config.downsampleWidth, m_config.downsampleHeight);
         }
-        if ((video->analysisRegions.active() || QFile::exists(AnalysisRegions::metadataPath(outputDir))) &&
-            !video->analysisRegions.save(outputDir)) {
+
+        // Do not mix frames captured with a different mask or leave stale
+        // images in the new analysis pass. Preserve the existing folder.
+        QString outputDir = createOutputDirectory(video->filePath, m_config.outputDirectory);
+        const QDir output(outputDir);
+        const bool previousRegions = QFile::exists(AnalysisRegions::metadataPath(outputDir));
+        if ((regions.active() || previousRegions) &&
+            (!output.entryList(QStringList{"*.jpg", "*.jpeg", "*.png", "*.bmp"}, QDir::Files).isEmpty()
+             || QFile::exists(TimelineMetadata::getTimelinePath(outputDir)))) {
+            throw std::runtime_error(("Output folder already contains results. Choose a new Output Directory or move the existing results: " + outputDir).toStdString());
+        }
+        video->outputDirectory = outputDir;
+        if ((regions.active() || previousRegions) && !regions.save(outputDir)) {
             throw std::runtime_error("Failed to save analysis region metadata");
         }
         if (m_config.writeTimeline) {
@@ -286,7 +299,7 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
                            m_config.chunkSize);
 
         std::thread consumer(&ProcessingThread::consumerThread, this,
-                           videoIndex, outputDir, videoName, video->analysisRegions);
+                           videoIndex, outputDir, videoName, regions);
 
         // Wait for both threads to complete
         producer.join();
