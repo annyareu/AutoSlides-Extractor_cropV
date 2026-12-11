@@ -140,6 +140,15 @@ SlideDetectionResult SlideDetector::detectSlidesFromChunk(const std::vector<cv::
     const int base = firstChunk ? 0 : 1;
 
     std::vector<cv::Mat> prepared = prepareFrames(newFrames, enableDownsampling, downsampleWidth, downsampleHeight, regions);
+    if (regions.active()) {
+        const cv::Size size = prepared.front().size();
+        if (prepared.front().empty() ||
+            (!firstChunk && state.lastFramePrepared.size() != size))
+            throw std::runtime_error("Analysis geometry changed during video");
+        for (const cv::Mat& m : prepared)
+            if (m.empty() || m.size() != size)
+                throw std::runtime_error("Analysis geometry changed during video");
+    }
     std::vector<const cv::Mat*> working;
     working.reserve(n + 1);
     if (!firstChunk) {
