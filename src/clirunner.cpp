@@ -470,6 +470,9 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     QCommandLineOption outputOpt(QStringList() << QStringLiteral("output"),
         QStringLiteral("Output directory for extracted slides (required)."), QStringLiteral("dir"));
 
+    QCommandLineOption regionsOpt(QStringLiteral("analysis-regions"),
+        QStringLiteral("Explicit Include/Exclude JSON (analysis-regions.json, version 1 or 2)."),
+        QStringLiteral("path"));
     QCommandLineOption ssimOpt(QStringLiteral("ssim-threshold"),
         QStringLiteral("Custom SSIM threshold (e.g. 0.9985). Forces preset=Custom."), QStringLiteral("f"));
     QCommandLineOption downsampleOpt(QStringLiteral("enable-downsampling"),
@@ -583,6 +586,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
 
     parser.addOption(videoOpt);
     parser.addOption(outputOpt);
+    parser.addOption(regionsOpt);
     parser.addOption(ssimOpt);
     parser.addOption(downsampleOpt);
     parser.addOption(dsWidthOpt);
@@ -669,6 +673,12 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
 
     m_videoPath = parser.value(videoOpt);
     m_outputDir = parser.value(outputOpt);
+    m_analysisRegions = {};
+    if (parser.isSet(regionsOpt) &&
+        !AnalysisRegions::loadFile(parser.value(regionsOpt), m_analysisRegions)) {
+        *errorOut = QStringLiteral("Invalid or missing --analysis-regions file: ") + parser.value(regionsOpt);
+        return false;
+    }
 
     m_config.compatibleMode = parser.isSet(compatibleOpt);
 #ifdef AUTOSLIDES_ELECTRON_HELPER
@@ -961,6 +971,7 @@ int CliRunner::runProcessingStage(QString* outSlidesDir, int* outSlideCount)
         return EXIT_PROCESSING_FAILED;
     }
 
+    queue.getVideo(0)->analysisRegions = m_analysisRegions;
     ProcessingThread thread(&queue);
     thread.updateConfig(m_config);
     m_activeThread = &thread;

@@ -217,9 +217,14 @@ struct AnalysisRegions {
         return file.commit();
     }
     static bool load(const QString& dir, AnalysisRegions& result) {
+        const QString path = metadataPath(dir);
+        if (!QFile::exists(path)) { result = {}; return true; } // legacy output
+        return loadFile(path, result);
+    }
+    // Explicit input files must exist; a typo must never disable the mask.
+    static bool loadFile(const QString& path, AnalysisRegions& result) {
         result = {};
-        QFile file(metadataPath(dir));
-        if (!file.exists()) return true; // legacy output
+        QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) return false;
         QJsonParseError err;
         const auto doc = QJsonDocument::fromJson(file.readAll(), &err);

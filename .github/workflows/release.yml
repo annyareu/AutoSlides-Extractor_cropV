@@ -47,6 +47,8 @@ jobs:
   windows:
     needs: ci
     uses: ./.github/workflows/build-windows.yml
+    with:
+      release_archive: true
 
   helper:
     needs: ci

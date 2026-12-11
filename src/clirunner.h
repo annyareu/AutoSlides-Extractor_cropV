@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include "configmanager.h"
+#include "analysisregions.h"
 
 #ifndef AUTOSLIDES_ELECTRON_HELPER
 #include "videoexporter.h"
@@ -50,6 +51,7 @@ private:
     AppConfig m_config;
     QString m_videoPath;
     QString m_outputDir;
+    AnalysisRegions m_analysisRegions;
 
     bool m_phashRedundant = false;
     bool m_phashExclusion = false;

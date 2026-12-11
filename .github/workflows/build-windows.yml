@@ -40,6 +40,10 @@ on:
   workflow_dispatch:
   # release.yml calls this on a v* tag and publishes the artifacts to one draft.
   workflow_call:
+    inputs:
+      release_archive:
+        type: boolean
+        default: false
 
 concurrency:
   group: windows-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -629,6 +633,7 @@ jobs:
           }
 
       - name: Create ZIP archive
+        if: inputs.release_archive == true
         id: zip
         run: |
           # AutoSlides.Extractor-<ver>-Windows-x64-Portable.zip
@@ -702,7 +707,19 @@ jobs:
           "setup_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "setup_path=build/$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Upload portable files (one ZIP on download)
+        if: inputs.release_archive != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
+          path: build/package/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 6
+
       - name: Upload ZIP artifact
+        if: inputs.release_archive == true
         uses: actions/upload-artifact@v4
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
@@ -710,6 +727,40 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+      - name: Download portable artifact for integrity check
+        uses: actions/download-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
+          path: build/verify-portable
+
+      - name: Verify downloaded portable contents
+        shell: pwsh
+        env:
+          RELEASE_ARCHIVE: ${{ inputs.release_archive == true }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = 'build/verify-portable'
+          if ($env:RELEASE_ARCHIVE -eq 'true') {
+            $archives = @(Get-ChildItem -LiteralPath $download -File -Filter '*.zip')
+            if ($archives.Count -ne 1) { throw 'Expected one release ZIP' }
+            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath build/verify-unpacked
+            $download = 'build/verify-unpacked'
+          }
+          function Manifest($folder) {
+            $root = (Resolve-Path -LiteralPath $folder).Path
+            Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($root, $_.FullName)
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+              "$rel|$hash"
+            } | Sort-Object
+          }
+          if (-not (Test-Path -LiteralPath "$download/AutoSlidesExtractor.exe" -PathType Leaf)) {
+            throw 'Portable EXE is not at the archive root'
+          }
+          $difference = Compare-Object @(Manifest 'build/package') @(Manifest $download) -CaseSensitive
+          if ($difference) { $difference | Out-String | Write-Host; throw 'Portable manifest mismatch' }
+          Write-Host 'Downloaded portable: complete file tree and SHA256 verified'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

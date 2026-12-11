@@ -123,6 +123,23 @@ void testRegions()
                      SSIMCalculator::prepareForSSIM(a, true, 50, 30), cv::NORM_INF) == 0,
             "legacy full-frame behavior changed");
 }
+void testExplicitRegionFile()
+{
+    QTemporaryDir dir;
+    require(dir.isValid(), "temporary directory unavailable");
+    AnalysisRegions input;
+    input.referenceSize = QSize(100, 60);
+    input.exclusions = {QRect(80, 0, 20, 60)};
+    require(input.save(dir.path()), "save explicit input failed");
+    const QString other = dir.filePath("custom.json");
+    require(QFile::rename(AnalysisRegions::metadataPath(dir.path()), other), "rename failed");
+    AnalysisRegions loaded;
+    require(AnalysisRegions::loadFile(other, loaded), "explicit file load failed");
+    require(loaded.exclusions == input.exclusions && loaded.referenceSize == input.referenceSize,
+            "explicit file changed geometry");
+    require(!AnalysisRegions::loadFile(dir.filePath("missing.json"), loaded), "missing input accepted");
+    require(AnalysisRegions::load(dir.path(), loaded) && !loaded.active(), "legacy missing metadata changed");
+}
 void testChunkDetector()
 {
     AnalysisRegions regions;
@@ -158,6 +175,7 @@ int main(int argc, char** argv)
     try {
         testSelection();
         testRegions();
+        testExplicitRegionFile();
         testChunkDetector();
         std::cout << "Analysis region and mouse selection tests passed\n";
         return 0;
