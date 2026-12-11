@@ -42,6 +42,7 @@ protected:
 private slots:
     void onAddVideosClicked();
     void onRemoveVideoClicked();
+    void onSetAnalysisAreaClicked();
     void onStartClicked();
     void onPauseClicked();
     void onResetClicked();
@@ -116,6 +117,8 @@ private:
     QGroupBox* m_videoInputGroup;
     QPushButton* m_addVideosButton;
     QPushButton* m_removeVideoButton;
+    QPushButton* m_analysisAreaButton;
+    QLabel* m_analysisAreaLabel;
 
     // Output Directory Section
     QGroupBox* m_outputGroup;
