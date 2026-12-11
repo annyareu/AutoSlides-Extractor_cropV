@@ -4,6 +4,7 @@
 #include "pdfmakerdialog.h"
 #include "trashmanager.h"
 #include "cropimageview.h"
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QListWidget>
 #include <QMessageBox>
@@ -143,7 +144,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
             try {
                 if (!decoder) {
                     auto candidate = std::make_unique<HardwareDecoder>();
-                    if (!candidate->openVideo(videoPath.toUtf8().toStdString(), false)) {
+                    if (!candidate->openVideo(videoPath.toUtf8().toStdString(), false, false)) {
                         error = QString::fromStdString(candidate->getLastError());
                     } else {
                         const auto& info = candidate->getVideoInfo();
@@ -783,6 +784,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 // Slot implementations
 void MainWindow::onAddVideosClicked()
 {
+    if (m_processingThread->isRunning()) return;
     QStringList fileNames = QFileDialog::getOpenFileNames(this,
         "Select Video Files",
         QString(),
@@ -802,6 +804,7 @@ void MainWindow::onAddVideosClicked()
 
 void MainWindow::onRemoveVideoClicked()
 {
+    if (m_processingThread->isRunning()) return;
     int currentRow = m_queueTable->currentRow();
     if (currentRow >= 0) {
         VideoQueueItem* video = m_videoQueue->getVideo(currentRow);
@@ -853,7 +856,7 @@ void MainWindow::onPauseClicked()
 
 void MainWindow::onResetClicked()
 {
-    if (m_processingThread->isProcessing()) {
+    if (m_processingThread->isRunning()) {
         return;
     }
 
