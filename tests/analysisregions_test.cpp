@@ -1,0 +1,116 @@
+#include "analysisregions.h"
+#include "cropimageview.h"
+#include <QApplication>
+#include <QMouseEvent>
+#include <QTemporaryDir>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void require(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+
+void mouse(CropImageView& view, QEvent::Type type, const QPoint& point)
+{
+    const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+    const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+    QMouseEvent event(type, QPointF(point), QPointF(view.mapToGlobal(point)),
+                      button, buttons, Qt::NoModifier);
+    QApplication::sendEvent(&view, &event);
+}
+
+void drag(CropImageView& view, QPoint start, QPoint end)
+{
+    mouse(view, QEvent::MouseButtonPress, start);
+    mouse(view, QEvent::MouseMove, end);
+    mouse(view, QEvent::MouseButtonRelease, end);
+}
+
+void testSelection()
+{
+    CropImageView view;
+    view.resize(400, 300);
+    QPixmap pix(800, 600);
+    pix.fill(Qt::white);
+    view.setImage(pix);
+    view.setSelectionMode(true);
+    view.setInitialSelection(QRect(100, 100, 200, 120));
+    drag(view, {100, 80}, {120, 90});
+    require(view.selectionImageRect() == QRect(140, 120, 200, 120), "move changed size or position");
+    drag(view, {169, 90}, {184, 90});
+    require(view.selectionImageRect() == QRect(140, 120, 230, 120), "right-edge resize incorrect");
+    drag(view, {70, 60}, {65, 55});
+    require(view.selectionImageRect() == QRect(130, 110, 240, 130), "corner resize incorrect");
+    drag(view, {125, 88}, {-100, -100});
+    require(view.selectionImageRect() == QRect(0, 0, 240, 130), "move did not clamp to frame");
+    drag(view, {220, 170}, {400, 300});
+    require(view.selectionImageRect() == QRect(440, 340, 360, 260), "new rectangle misses last image edge");
+    view.resize(800, 600);
+    require(view.selectionImageRect() == QRect(440, 340, 360, 260), "window resize changed source coordinates");
+}
+
+void testRegions()
+{
+    AnalysisRegions regions;
+    regions.referenceSize = QSize(100, 60);
+    regions.includes = {QRect(0, 0, 40, 60), QRect(80, 0, 20, 60), QRect(20, 0, 20, 60)};
+    regions.exclusions = {QRect(10, 0, 10, 60), QRect(85, 10, 10, 10), QRect(40, 0, 20, 60)};
+    require(regions.valid(), "valid multi-region selection rejected");
+    const QRect bounds = regions.effectiveBounds(regions.referenceSize);
+    const cv::Mat mask = regions.inclusionMask(regions.referenceSize, bounds);
+    require(cv::countNonZero(mask) == 2900, "include union or exclude subtraction incorrect");
+
+    cv::Mat a(60, 100, CV_8UC3);
+    cv::randu(a, 0, 255);
+    cv::Mat b = a.clone();
+    b.setTo(cv::Scalar::all(255), mask == 0);
+    const cv::Mat original = b.clone();
+    for (bool downsample : {false, true}) {
+        const cv::Mat pa = regions.prepareSSIM(a, downsample, 50, 30);
+        const cv::Mat pb = regions.prepareSSIM(b, downsample, 50, 30);
+        require(pa.size() == pb.size(), "masked sample count changed");
+        require(cv::countNonZero(pa != pb) == 0, "excluded pixels leaked into SSIM");
+        require(SSIMCalculator::globalSSIMFromGray(pa, pb) > 0.99999, "excluded motion lowered SSIM");
+    }
+    const cv::Mat ca = regions.comparisonImage(a);
+    const cv::Mat cb = regions.comparisonImage(b);
+    require(cv::norm(ca, cb, cv::NORM_INF) == 0, "excluded pixels leaked into hash input");
+    require(cv::norm(original, b, cv::NORM_INF) == 0, "analysis modified original frame");
+
+    b.setTo(cv::Scalar::all(0), mask);
+    const cv::Mat pa = regions.prepareSSIM(a, false, 50, 30);
+    const cv::Mat pb = regions.prepareSSIM(b, false, 50, 30);
+    require(SSIMCalculator::globalSSIMFromGray(pa, pb) < 0.9, "included changes were ignored");
+
+    QTemporaryDir dir;
+    require(dir.isValid() && regions.save(dir.path()), "cannot save region metadata");
+    AnalysisRegions loaded;
+    require(AnalysisRegions::load(dir.path(), loaded), "cannot reload region metadata");
+    require(loaded.referenceSize == regions.referenceSize &&
+            loaded.includes == regions.includes && loaded.exclusions == regions.exclusions,
+            "region metadata round trip failed");
+    regions.exclusions.append(QRect(0, 0, 100, 60));
+    require(!regions.valid(), "fully excluded frame accepted");
+
+    AnalysisRegions legacy;
+    require(cv::norm(legacy.prepareSSIM(a, true, 50, 30),
+                     SSIMCalculator::prepareForSSIM(a, true, 50, 30), cv::NORM_INF) == 0,
+            "legacy full-frame behavior changed");
+}
+}
+
+int main(int argc, char** argv)
+{
+    QApplication app(argc, argv);
+    try {
+        testSelection();
+        testRegions();
+        std::cout << "Analysis region and mouse selection tests passed\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
