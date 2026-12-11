@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QPixmap>
 #include <QRect>
+#include <QVector>
 
 /**
  * @brief Single-image viewer with optional rubber-band crop selection.
@@ -42,6 +43,9 @@ public:
 
     void clearSelection();
 
+    /** Optional overlay lists for the separate analysis-area editor. */
+    void setAnalysisOverlays(const QVector<QRect>& includes, const QVector<QRect>& exclusions);
+
     QSize sizeHint() const override { return QSize(800, 600); }
     QSize minimumSizeHint() const override { return QSize(320, 240); }
 
@@ -67,6 +71,9 @@ private:
 
     // Selection in IMAGE pixel coordinates (canonical). Invalid means no selection.
     QRect m_selectionImageRect;
+    bool m_analysisOverlayMode = false;
+    QVector<QRect> m_includeOverlays;
+    QVector<QRect> m_excludeOverlays;
 };
 
 #endif // CROPIMAGEVIEW_H
