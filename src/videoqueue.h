@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <vector>
+#include "analysisregions.h"
 
 enum class ProcessingStatus {
     Queued,
@@ -30,6 +31,7 @@ struct VideoQueueItem {
     int movedByPHash;           // Removed by pHash post-processing
     int movedByML;              // Removed by ML classification
     QString outputDirectory;
+    AnalysisRegions analysisRegions;
 
     VideoQueueItem(const QString& path) :
         filePath(path),
