@@ -682,6 +682,8 @@ if(AUTOSLIDES_REGION_TESTS)
         tests/analysisregions_test.cpp
         src/cropimageview.cpp src/cropimageview.h
         src/ssimcalculator.cpp src/ssimcalculator.h
+        src/slidedetector.cpp src/slidedetector.h
+        src/phashcalculator.cpp
         src/memoryoptimizer.cpp
     )
     target_include_directories(AutoSlidesRegionTests PRIVATE src ${OpenCV_INCLUDE_DIRS})
