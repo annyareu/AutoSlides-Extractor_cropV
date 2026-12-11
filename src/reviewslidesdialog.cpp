@@ -1476,6 +1476,8 @@ void ReviewSlidesDialog::onRemoveDuplicates()
     // Run only the pHash duplicate phase through the shared pipeline. ML stays
     // off, so the ML thresholds carried in appCfg are ignored.
     ProcessingPipeline pipeline;
+    connect(&pipeline, &ProcessingPipeline::mlClassificationFailed, this,
+            [this](const QString& message) { emit statusMessage(message); });
     ProcessingPipeline::Request request;
     request.imageDir = folder.absolutePath();
     request.deleteRedundant = true;
