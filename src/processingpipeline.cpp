@@ -28,6 +28,11 @@ PostProcessingResult ProcessingPipeline::runPostProcessing(const Request& reques
     duplicateCheck.enableDownsampling = config.enableDownsampling;
     duplicateCheck.downsampleWidth = config.downsampleWidth;
     duplicateCheck.downsampleHeight = config.downsampleHeight;
+    if (!AnalysisRegions::load(request.imageDir, duplicateCheck.regions)) {
+        emit mlClassificationFailed("Invalid analysis-regions.json; post-processing skipped to protect slides");
+        return {};
+    }
+    const bool preserveFullFrames = duplicateCheck.regions.active();
 
     // The single place the processDirectory call is assembled from Request + AppConfig.
     return processor.processDirectory(
@@ -36,7 +41,7 @@ PostProcessingResult ProcessingPipeline::runPostProcessing(const Request& reques
         request.compareExcluded,
         config.hammingThreshold,
         request.exclusionList,
-        request.enableML,
+        request.enableML && !preserveFullFrames,
         config.mlModelPath,
         config.mlNotSlideHighThreshold,
         config.mlNotSlideLowThreshold,
@@ -47,8 +52,8 @@ PostProcessingResult ProcessingPipeline::runPostProcessing(const Request& reques
         config.mlExecutionProvider,
         request.useApplicationTrash,
         request.baseOutputDir,
-        config.mlAutoCropMaybeSlides,
-        config.mlPostCropDedup,
+        config.mlAutoCropMaybeSlides && !preserveFullFrames,
+        config.mlPostCropDedup && !preserveFullFrames,
         config.autoCrop,
         config.jpegQuality,
         duplicateCheck);
