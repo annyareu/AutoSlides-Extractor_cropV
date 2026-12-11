@@ -108,7 +108,8 @@ private:
      * @param outputDir Output directory for slides
      * @param videoName Video file name (without extension)
      */
-    void consumerThread(int videoIndex, const QString& outputDir, const QString& videoName);
+    void consumerThread(int videoIndex, const QString& outputDir, const QString& videoName,
+                        AnalysisRegions regions);
 
     /**
      * Create output directory for slides
