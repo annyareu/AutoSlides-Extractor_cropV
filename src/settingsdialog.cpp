@@ -9,6 +9,7 @@
 #include <QInputDialog>
 #include <QHeaderView>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QFontDatabase>
 #include <QClipboard>
@@ -67,6 +68,22 @@ void SettingsDialog::setupUI()
     setupMLClassificationTab();
     setupAutoCropTab();
     setupCLITab();
+
+    auto* settingsPath = new QLabel(QString("Settings file: %1").arg(
+        QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
+    settingsPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    settingsPath->setWordWrap(true);
+    m_mainLayout->addWidget(settingsPath);
+    auto* fileRow = new QHBoxLayout();
+    auto* importButton = new QPushButton("Import INI...", this);
+    auto* exportButton = new QPushButton("Export INI...", this);
+    exportButton->setToolTip("Export saved settings. Apply changes first.");
+    fileRow->addWidget(importButton);
+    fileRow->addWidget(exportButton);
+    fileRow->addStretch();
+    m_mainLayout->addLayout(fileRow);
+    connect(importButton, &QPushButton::clicked, this, &SettingsDialog::onImportSettings);
+    connect(exportButton, &QPushButton::clicked, this, &SettingsDialog::onExportSettings);
 
     // === DIALOG BUTTONS ===
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -161,11 +178,24 @@ void SettingsDialog::updateConfigFromUI()
     }
 }
 
-void SettingsDialog::onOkClicked()
+bool SettingsDialog::applySettings()
 {
     updateConfigFromUI();
-    m_configManager->saveExclusionList(m_postProcessingTab->exclusionList());
-    accept();
+    if (!m_configManager->saveConfig(m_config) ||
+        !m_configManager->saveExclusionList(m_postProcessingTab->exclusionList())) {
+        QMessageBox::warning(this, "Settings", "Cannot save settings to:\n" +
+                             ConfigManager::settingsFilePath());
+        return false;
+    }
+    m_originalConfig = m_config;
+    emit configApplied();
+    return true;
+}
+
+void SettingsDialog::onOkClicked()
+{
+    if (applySettings())
+        accept();
 }
 
 void SettingsDialog::onCancelClicked()
@@ -176,13 +206,18 @@ void SettingsDialog::onCancelClicked()
 
 void SettingsDialog::onApplyClicked()
 {
-    updateConfigFromUI();
-    m_configManager->saveExclusionList(m_postProcessingTab->exclusionList());
-    // Don't close dialog, just apply changes
+    applySettings();
 }
 
 void SettingsDialog::onRestoreDefaultsClicked()
 {
+    if (QMessageBox::question(this, "Restore Defaults",
+            "Reset all saved settings, including export options and the exclusion list?") != QMessageBox::Yes)
+        return;
+    if (!m_configManager->clearSettings()) {
+        QMessageBox::warning(this, "Settings", "Cannot reset the settings file.");
+        return;
+    }
     // Create default config
     AppConfig defaultConfig;
     m_config = defaultConfig;
@@ -194,7 +229,34 @@ void SettingsDialog::onRestoreDefaultsClicked()
     // (m_config was already reset to defaults above).
     updateUIFromConfig();
 
-    // Save the defaults
-    m_configManager->saveConfig(m_config);
-    m_configManager->saveExclusionList(m_postProcessingTab->exclusionList());
+    // Save the defaults and update the live configuration.
+    applySettings();
+}
+
+void SettingsDialog::onImportSettings()
+{
+    const QString path = QFileDialog::getOpenFileName(this, "Import settings",
+        QFileInfo(ConfigManager::settingsFilePath()).absolutePath(), "INI settings (*.ini)");
+    if (path.isEmpty())
+        return;
+    if (QMessageBox::question(this, "Import settings",
+            "Replace the saved settings with the selected INI file?") != QMessageBox::Yes)
+        return;
+    if (!m_configManager->importSettings(path)) {
+        QMessageBox::warning(this, "Settings", "Cannot import this settings file.");
+        return;
+    }
+    m_config = m_configManager->loadConfig();
+    m_originalConfig = m_config;
+    m_postProcessingTab->setExclusionList(m_configManager->loadExclusionList());
+    updateUIFromConfig();
+    emit configApplied();
+}
+
+void SettingsDialog::onExportSettings()
+{
+    const QString path = QFileDialog::getSaveFileName(this, "Export saved settings",
+        QDir::home().filePath("AutoSlides-settings.ini"), "INI settings (*.ini)");
+    if (!path.isEmpty() && !m_configManager->exportSettings(path))
+        QMessageBox::warning(this, "Settings", "Cannot export the settings file.");
 }

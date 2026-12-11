@@ -10,6 +10,7 @@
 #include <QMessageBox>
 #include <QImage>
 #include <QScopeGuard>
+#include <QSignalBlocker>
 #include <algorithm>
 #include <QApplication>
 #include <QHeaderView>
@@ -734,6 +735,13 @@ void MainWindow::connectSignals()
 void MainWindow::loadConfiguration()
 {
     m_config = m_configManager->loadConfig();
+    const QSignalBlocker outputBlock(m_outputDirEdit);
+    const QSignalBlocker postBlock(m_enablePostProcessingCheckBox);
+    const QSignalBlocker redundantBlock(m_deleteRedundantCheckBox);
+    const QSignalBlocker excludedBlock(m_compareExcludedCheckBox);
+#ifdef ONNX_AVAILABLE
+    const QSignalBlocker mlBlock(m_enableMLClassificationCheckBox);
+#endif
     // Update output directory in main window
     m_outputDirEdit->setText(m_config.outputDirectory);
 
@@ -749,8 +757,15 @@ void MainWindow::loadConfiguration()
     // Update ML model info
     updateMLModelInfo();
 
-    // Update checkbox enabled states
-    onEnablePostProcessingToggled();
+    // Update checkbox enabled states without writing partially loaded values.
+    const bool enabled = m_config.enablePostProcessing;
+    m_deleteRedundantCheckBox->setEnabled(enabled);
+    m_compareExcludedCheckBox->setEnabled(enabled);
+#ifdef ONNX_AVAILABLE
+    m_enableMLClassificationCheckBox->setEnabled(enabled);
+#endif
+    if (!QFileInfo::exists(ConfigManager::settingsFilePath()))
+        saveConfiguration();
 }
 
 void MainWindow::saveConfiguration()
@@ -767,7 +782,8 @@ void MainWindow::saveConfiguration()
     m_config.enableMLClassification = m_enableMLClassificationCheckBox->isChecked();
 #endif
 
-    m_configManager->saveConfig(m_config);
+    if (!m_configManager->saveConfig(m_config))
+        m_statusText->append("Cannot save settings: " + ConfigManager::settingsFilePath());
 }
 
 
@@ -884,13 +900,12 @@ void MainWindow::onSettingsClicked()
     connect(&dialog, &SettingsDialog::statusMessage, this, [this](const QString& message) {
         m_statusText->append(message);
     });
-    if (dialog.exec() == QDialog::Accepted) {
-        m_config = dialog.getConfig();
-        m_configManager->saveConfig(m_config);
-        // Update processing thread with new configuration
+    connect(&dialog, &SettingsDialog::configApplied, this, [this]() {
+        loadConfiguration();
         m_processingThread->updateConfig(m_config);
         m_statusText->append("Settings updated");
-    }
+    });
+    dialog.exec();
 }
 
 // Processing thread slots

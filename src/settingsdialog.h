@@ -43,12 +43,15 @@ public:
 
 signals:
     void statusMessage(const QString& message);
+    void configApplied();
 
 private slots:
     void onOkClicked();
     void onCancelClicked();
     void onApplyClicked();
     void onRestoreDefaultsClicked();
+    void onImportSettings();
+    void onExportSettings();
 
 private:
     void setupUI();
@@ -59,6 +62,7 @@ private:
     void setupCLITab();
     void updateUIFromConfig();
     void updateConfigFromUI();
+    bool applySettings();
 
     AppConfig m_config;
     AppConfig m_originalConfig;

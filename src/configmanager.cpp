@@ -1,4 +1,7 @@
 #include "configmanager.h"
+#include "settingsstore.h"
+#include <QFile>
+#include <QSaveFile>
 #ifndef AUTOSLIDES_ELECTRON_HELPER
 #include "postprocessor.h"
 #endif
@@ -63,12 +66,49 @@ AutoCropMode autoCropModeFromString(const QString& s)
 ConfigManager::ConfigManager(QObject *parent)
     : QObject(parent)
 {
-    // On macOS, this will use com.autoslidesextractor.AutoSlidesExtractor.plist
-    m_settings = new QSettings("AutoSlidesExtractor", "AutoSlidesExtractor", this);
+    m_settings = new QSettings(settingsFilePath(), QSettings::IniFormat, this);
+}
+
+QString ConfigManager::settingsFilePath()
+{
+    return SettingsStore::filePath();
+}
+
+bool ConfigManager::importSettings(const QString& path)
+{
+    return SettingsStore::importFile(*m_settings, path);
+}
+
+bool ConfigManager::exportSettings(const QString& path)
+{
+    if (!SettingsStore::sync(*m_settings))
+        return false;
+    QFile source(m_settings->fileName());
+    if (!source.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray data = source.readAll();
+    if (source.error() != QFileDevice::NoError)
+        return false;
+    source.close();
+    QSaveFile target(path);
+    if (!target.open(QIODevice::WriteOnly))
+        return false;
+    if (target.write(data) != data.size()) {
+        target.cancelWriting();
+        return false;
+    }
+    return target.commit();
+}
+
+bool ConfigManager::clearSettings()
+{
+    m_settings->clear();
+    return SettingsStore::sync(*m_settings);
 }
 
 AppConfig ConfigManager::loadConfig()
 {
+    SettingsStore::sync(*m_settings);
     AppConfig config;
 
     config.outputDirectory = m_settings->value(KEY_OUTPUT_DIR, config.outputDirectory).toString();
@@ -122,8 +162,9 @@ AppConfig ConfigManager::loadConfig()
     return config;
 }
 
-void ConfigManager::saveConfig(const AppConfig& config)
+bool ConfigManager::saveConfig(const AppConfig& config)
 {
+    m_settings->setValue(QStringLiteral("formatVersion"), 1);
     m_settings->setValue(KEY_OUTPUT_DIR, config.outputDirectory);
     m_settings->setValue(KEY_FRAME_INTERVAL, config.frameInterval);
     m_settings->setValue(KEY_SSIM_PRESET, getPresetName(config.ssimPreset));
@@ -163,7 +204,7 @@ void ConfigManager::saveConfig(const AppConfig& config)
 
     // Application trash settings are hardcoded, no need to save them
 
-    m_settings->sync();
+    return SettingsStore::sync(*m_settings);
 }
 
 double ConfigManager::getSSIMThreshold(SSIMPreset preset, double customValue)
@@ -216,6 +257,7 @@ SSIMPreset ConfigManager::getPresetFromName(const QString& name)
 #ifndef AUTOSLIDES_ELECTRON_HELPER
 QList<ExclusionEntry> ConfigManager::loadExclusionList()
 {
+    SettingsStore::sync(*m_settings);
     QList<ExclusionEntry> list;
 
     // Check if exclusion list has ever been saved
@@ -246,7 +288,7 @@ QList<ExclusionEntry> ConfigManager::loadExclusionList()
     return list;
 }
 
-void ConfigManager::saveExclusionList(const QList<ExclusionEntry>& exclusionList)
+bool ConfigManager::saveExclusionList(const QList<ExclusionEntry>& exclusionList)
 {
     // Clear existing list
     int oldSize = m_settings->value(KEY_EXCLUSION_LIST_SIZE, 0).toInt();
@@ -268,6 +310,6 @@ void ConfigManager::saveExclusionList(const QList<ExclusionEntry>& exclusionList
         m_settings->setValue(hashKey, exclusionList[i].hashHex);
     }
 
-    m_settings->sync();
+    return SettingsStore::sync(*m_settings);
 }
 #endif

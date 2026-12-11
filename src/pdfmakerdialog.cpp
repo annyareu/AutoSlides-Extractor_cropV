@@ -2,6 +2,7 @@
 #include "pdfexporter.h"
 #include "videoexporter.h"
 #include "naturalsorter.h"
+#include "settingsstore.h"
 #include <QButtonGroup>
 #include <QStackedWidget>
 #include <QToolButton>
@@ -34,6 +35,7 @@ PdfMakerDialog::PdfMakerDialog(const QString& baseOutputDir,
       m_lastOutputIsFolder(false)
 {
     setupUI();
+    loadExportSettings();
     connectSignals();
     loadFolders();
 }
@@ -226,7 +228,7 @@ QWidget* PdfMakerDialog::createVideoPage()
     m_videoTable->setColumnWidth(VCOL_IMAGE_COUNT, 80);
     layout->addWidget(m_videoTable);
 
-    applyVideoOptionsToUi(VideoExportOptions()); // defaults; not remembered
+    applyVideoOptionsToUi(VideoExportOptions());
     return page;
 }
 
@@ -374,6 +376,12 @@ void PdfMakerDialog::connectSignals()
     }
     connect(m_aspectRatioComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &PdfMakerDialog::onAspectRatioChanged);
+    for (QComboBox* c : {m_aspectRatioComboBox, m_resizeComboBox, m_outputModeComboBox})
+        connect(c, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, &PdfMakerDialog::onPdfSettingChanged);
+    connect(m_reduceFileSizeCheckbox, &QCheckBox::toggled, this, &PdfMakerDialog::onPdfSettingChanged);
+    connect(m_jpegQualitySpinBox, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &PdfMakerDialog::onPdfSettingChanged);
 
     connect(m_folderTable, &QTableWidget::itemSelectionChanged, this, [this]() {
         updateOrderButton();
@@ -894,6 +902,55 @@ void PdfMakerDialog::onMakeClicked()
     }
 }
 
+void PdfMakerDialog::loadExportSettings()
+{
+    QSettings settings(SettingsStore::filePath(), QSettings::IniFormat);
+    SettingsStore::sync(settings);
+    VideoExportOptions o;
+    settings.beginGroup("export/video");
+    o.targetHeight = settings.value("height", o.targetHeight).toInt();
+    o.crf = settings.value("crf", o.crf).toInt();
+    o.repeatSeconds = settings.value("repeatSeconds", o.repeatSeconds).toInt();
+    o.audioMode = VideoExportOptions::audioModeFromString(
+        settings.value("audioMode", VideoExportOptions::audioModeToString(o.audioMode)).toString(), o.audioMode);
+    if (o.audioMode == VideoExportOptions::AudioMode::None ||
+        (o.audioMode == VideoExportOptions::AudioMode::Opus && !VideoExporter::isOpusAvailable()))
+        o.audioMode = VideoExportOptions::AudioMode::Copy;
+    o.audioBitrateKbps = settings.value("audioBitrateKbps", o.audioBitrateKbps).toInt();
+    o.audioChannels = settings.value("audioChannels", o.audioChannels).toInt();
+    o.audioSampleRate = settings.value("audioSampleRate", o.audioSampleRate).toInt();
+    settings.endGroup();
+    applyVideoOptionsToUi(o);
+
+    settings.beginGroup("export/pdf");
+    auto select = [](QComboBox* box, const QVariant& value) {
+        const int index = box->findData(value);
+        if (index >= 0)
+            box->setCurrentIndex(index);
+    };
+    select(m_aspectRatioComboBox, settings.value("aspectRatio", m_aspectRatioComboBox->currentData()));
+    onAspectRatioChanged(m_aspectRatioComboBox->currentIndex());
+    select(m_resizeComboBox, settings.value("height", m_resizeComboBox->currentData()));
+    select(m_outputModeComboBox, settings.value("outputMode", m_outputModeComboBox->currentData()));
+    m_jpegQualitySpinBox->setValue(settings.value("jpegQuality", m_jpegQualitySpinBox->value()).toInt());
+    m_reduceFileSizeCheckbox->setChecked(settings.value("reduceSize", true).toBool());
+    settings.endGroup();
+}
+
+void PdfMakerDialog::onPdfSettingChanged()
+{
+    QSettings settings(SettingsStore::filePath(), QSettings::IniFormat);
+    settings.beginGroup("export/pdf");
+    settings.setValue("aspectRatio", m_aspectRatioComboBox->currentData());
+    settings.setValue("height", m_resizeComboBox->currentData());
+    settings.setValue("outputMode", m_outputModeComboBox->currentData());
+    settings.setValue("jpegQuality", m_jpegQualitySpinBox->value());
+    settings.setValue("reduceSize", m_reduceFileSizeCheckbox->isChecked());
+    settings.endGroup();
+    if (!SettingsStore::sync(settings))
+        emit statusMessage("Cannot save export settings: " + settings.fileName());
+}
+
 void PdfMakerDialog::applyVideoOptionsToUi(const VideoExportOptions& o)
 {
     m_loadingVideoOptions = true;
@@ -967,6 +1024,19 @@ void PdfMakerDialog::onVideoSettingChanged()
         return;
     }
     updateAudioControls();
+    const VideoExportOptions o = videoOptionsFromUi();
+    QSettings settings(SettingsStore::filePath(), QSettings::IniFormat);
+    settings.beginGroup("export/video");
+    settings.setValue("height", o.targetHeight);
+    settings.setValue("crf", o.crf);
+    settings.setValue("repeatSeconds", o.repeatSeconds);
+    settings.setValue("audioMode", VideoExportOptions::audioModeToString(o.audioMode));
+    settings.setValue("audioBitrateKbps", o.audioBitrateKbps);
+    settings.setValue("audioChannels", o.audioChannels);
+    settings.setValue("audioSampleRate", o.audioSampleRate);
+    settings.endGroup();
+    if (!SettingsStore::sync(settings))
+        emit statusMessage("Cannot save export settings: " + settings.fileName());
 }
 
 void PdfMakerDialog::populateVideoTable()

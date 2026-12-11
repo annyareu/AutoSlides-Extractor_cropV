@@ -63,6 +63,7 @@ private slots:
     void onMakeClicked();
     void onMakeVideo();
     void onVideoSettingChanged();
+    void onPdfSettingChanged();
 
 private:
     void setupUI();
@@ -79,6 +80,7 @@ private:
     void populateBitrates(VideoExportOptions::AudioMode codec, int selectKbps);
     VideoExportOptions videoOptionsFromUi() const;
     void applyVideoOptionsToUi(const VideoExportOptions& options);
+    void loadExportSettings();
     void setExporting(bool exporting);
 
     void loadFolders();

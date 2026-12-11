@@ -138,6 +138,10 @@ class ConfigManager : public QObject
 
 public:
     explicit ConfigManager(QObject *parent = nullptr);
+    static QString settingsFilePath();
+    bool importSettings(const QString& path);
+    bool exportSettings(const QString& path);
+    bool clearSettings();
 
     /**
      * Load configuration from persistent storage
@@ -149,7 +153,7 @@ public:
      * Save configuration to persistent storage
      * @param config Configuration to save
      */
-    void saveConfig(const AppConfig& config);
+    bool saveConfig(const AppConfig& config);
 
     /**
      * Get SSIM threshold value based on preset
@@ -184,7 +188,7 @@ public:
      * Save exclusion list to settings
      * @param exclusionList List of exclusion entries to save
      */
-    void saveExclusionList(const QList<ExclusionEntry>& exclusionList);
+    bool saveExclusionList(const QList<ExclusionEntry>& exclusionList);
 #endif
 
 private:
