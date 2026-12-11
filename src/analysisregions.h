@@ -7,42 +7,65 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRect>
-#include <QRegion>
 #include <QSaveFile>
 #include <QSize>
 #include <QVector>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <opencv2/opencv.hpp>
 #include "ssimcalculator.h"
 
 // Coordinates are full-frame pixels in referenceSize, independent of preview
-// zoom. An empty include means the whole frame. Exclusions take precedence.
+// zoom. Empty includes mean the whole frame. Includes are unioned, then all
+// exclusions are subtracted; overlaps are never counted twice.
 struct AnalysisRegions {
     QSize referenceSize;
-    QRect include;
+    QVector<QRect> includes;
     QVector<QRect> exclusions;
 
-    bool active() const { return !include.isNull() || !exclusions.isEmpty(); }
+    bool active() const { return !includes.isEmpty() || !exclusions.isEmpty(); }
     QRect fullRect() const { return QRect(QPoint(0, 0), referenceSize); }
 
     bool valid() const {
         if (!active()) return true;
         if (referenceSize.width() <= 0 || referenceSize.height() <= 0) return false;
         const QRect full = fullRect();
-        if (!include.isNull() && (!include.isValid() || !full.contains(include))) return false;
-        QRegion usable(include.isNull() ? full : include);
-        for (const QRect& r : exclusions) {
+        for (const QRect& r : includes)
             if (!r.isValid() || !full.contains(r)) return false;
-            usable = usable.subtracted(QRegion(r));
+        for (const QRect& r : exclusions)
+            if (!r.isValid() || !full.contains(r)) return false;
+
+        // Rectangle subtraction uses QtCore only (the headless helper does
+        // not link QtGui). No full-size pixel mask needed just to validate.
+        QVector<QRect> usable = includes.isEmpty() ? QVector<QRect>{full} : includes;
+        for (const QRect& excluded : exclusions) {
+            QVector<QRect> next;
+            for (const QRect& r : usable) {
+                const QRect intersection = r.intersected(excluded);
+                if (intersection.isEmpty()) {
+                    next.append(r);
+                    continue;
+                }
+                const QRect parts[] = {
+                    QRect(r.x(), r.y(), r.width(), intersection.y() - r.y()),
+                    QRect(r.x(), intersection.bottom() + 1, r.width(), r.bottom() - intersection.bottom()),
+                    QRect(r.x(), intersection.y(), intersection.x() - r.x(), intersection.height()),
+                    QRect(intersection.right() + 1, intersection.y(), r.right() - intersection.right(), intersection.height())
+                };
+                for (const QRect& part : parts)
+                    if (part.isValid()) next.append(part);
+            }
+            usable.swap(next);
+            if (usable.isEmpty()) return false;
         }
         return !usable.isEmpty();
     }
 
     bool matchesAspect(const QSize& size) const {
         if (!active()) return true;
-        if (!size.isValid() || !referenceSize.isValid()) return false;
+        if (size.isEmpty() || referenceSize.isEmpty()) return false;
         const double a = double(size.width()) / size.height();
         const double b = double(referenceSize.width()) / referenceSize.height();
         return std::abs(a / b - 1.0) <= 0.005;
@@ -64,12 +87,21 @@ struct AnalysisRegions {
         if (!valid() || !matchesAspect(size)) {
             throw std::runtime_error("Analysis area is invalid or does not match the full frame aspect ratio");
         }
-        return include.isNull() ? QRect(QPoint(0, 0), size) : scaledRect(include, size);
+        if (includes.isEmpty()) return QRect(QPoint(0, 0), size);
+        QRect bounds;
+        for (const QRect& r : includes) bounds = bounds.united(scaledRect(r, size));
+        return bounds;
     }
 
-    // Create a local mask; outside include never enters the comparison.
+    // Create a local union-minus-exclusions mask in bounding-box coordinates.
     cv::Mat inclusionMask(const QSize& size, const QRect& bounds) const {
-        cv::Mat mask(bounds.height(), bounds.width(), CV_8UC1, cv::Scalar(255));
+        cv::Mat mask(bounds.height(), bounds.width(), CV_8UC1,
+                     cv::Scalar(includes.isEmpty() ? 255 : 0));
+        for (const QRect& r : includes) {
+            const QRect local = scaledRect(r, size).intersected(bounds).translated(-bounds.topLeft());
+            if (local.isValid())
+                mask(cv::Rect(local.x(), local.y(), local.width(), local.height())).setTo(255);
+        }
         for (const QRect& r : exclusions) {
             const QRect local = scaledRect(r, size).intersected(bounds).translated(-bounds.topLeft());
             if (local.isValid()) {
@@ -89,7 +121,7 @@ struct AnalysisRegions {
         const QSize size(source.cols, source.rows);
         const QRect bounds = effectiveBounds(size);
         const cv::Mat cropped = source(cv::Rect(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
-        if (exclusions.isEmpty()) return cropped;
+        if (exclusions.isEmpty() && includes.size() <= 1) return cropped;
         cv::Mat result = cropped.clone();
         const cv::Mat mask = inclusionMask(size, bounds);
         result.setTo(cv::Scalar::all(0), mask == 0);
@@ -103,12 +135,14 @@ struct AnalysisRegions {
     cv::Mat prepareSSIM(const cv::Mat& source, bool downsample, int width, int height) const {
         if (!active() || source.empty())
             return SSIMCalculator::prepareForSSIM(source, downsample, width, height);
-        if (exclusions.isEmpty())
+        if (exclusions.isEmpty() && includes.size() <= 1)
             return SSIMCalculator::prepareForSSIM(comparisonImage(source), downsample, width, height);
         const QSize size(source.cols, source.rows);
         const QRect bounds = effectiveBounds(size);
         cv::Mat mask = inclusionMask(size, bounds);
-        cv::Mat gray = SSIMCalculator::prepareForSSIM(comparisonImage(source), downsample, width, height);
+        cv::Mat masked = source(cv::Rect(bounds.x(), bounds.y(), bounds.width(), bounds.height())).clone();
+        masked.setTo(cv::Scalar::all(0), mask == 0);
+        cv::Mat gray = SSIMCalculator::prepareForSSIM(masked, downsample, width, height);
         if (gray.empty()) throw std::runtime_error("Cannot prepare analysis frame");
         if (mask.size() != gray.size()) {
             cv::Mat floatMask, reduced;
@@ -137,7 +171,11 @@ struct AnalysisRegions {
         const auto a = value.toArray();
         if (a.size() != 4) return false;
         for (const auto& v : a) if (!v.isDouble() || v.toDouble() != double(v.toInt())) return false;
-        result = QRect(a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt());
+        const int x = a[0].toInt(), y = a[1].toInt(), w = a[2].toInt(), h = a[3].toInt();
+        if (x < 0 || y < 0 || w <= 0 || h <= 0 ||
+            x > std::numeric_limits<int>::max() - w ||
+            y > std::numeric_limits<int>::max() - h) return false;
+        result = QRect(x, y, w, h);
         return result.isValid();
     }
     static QString metadataPath(const QString& dir) {
@@ -146,10 +184,12 @@ struct AnalysisRegions {
     bool save(const QString& dir) const {
         if (!valid()) return false;
         QJsonObject data;
-        data["version"] = 1;
+        data["version"] = 2;
         data["referenceWidth"] = referenceSize.width();
         data["referenceHeight"] = referenceSize.height();
-        if (!include.isNull()) data["include"] = rectToJson(include);
+        QJsonArray included;
+        for (const QRect& r : includes) included.append(rectToJson(r));
+        data["includes"] = included;
         QJsonArray array;
         for (const QRect& r : exclusions) array.append(rectToJson(r));
         data["exclusions"] = array;
@@ -168,10 +208,23 @@ struct AnalysisRegions {
         const auto doc = QJsonDocument::fromJson(file.readAll(), &err);
         if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
         const auto obj = doc.object();
-        if (obj.value("version").toInt() != 1 || !obj.value("exclusions").isArray()) return false;
+        const int version = obj.value("version").toInt();
+        if ((version != 1 && version != 2) || !obj.value("exclusions").isArray()) return false;
         AnalysisRegions regions;
         regions.referenceSize = QSize(obj.value("referenceWidth").toInt(), obj.value("referenceHeight").toInt());
-        if (obj.contains("include") && !rectFromJson(obj.value("include"), regions.include)) return false;
+        if (version == 1 && obj.contains("include")) {
+            QRect r;
+            if (!rectFromJson(obj.value("include"), r)) return false;
+            regions.includes.append(r);
+        }
+        if (version == 2) {
+            if (!obj.value("includes").isArray()) return false;
+            for (const auto& value : obj.value("includes").toArray()) {
+                QRect r;
+                if (!rectFromJson(value, r)) return false;
+                regions.includes.append(r);
+            }
+        }
         for (const auto& value : obj.value("exclusions").toArray()) {
             QRect r;
             if (!rectFromJson(value, r)) return false;
