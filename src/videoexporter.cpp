@@ -1,4 +1,5 @@
 #include "videoexporter.h"
+#include "muxclock.h"
 #include "colorconversion.h"
 #include <QCryptographicHash>
 #include <QByteArrayView>
@@ -674,6 +675,10 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     out.opened = true;
     AVDictionary* muxOpts = nullptr;
     av_dict_set(&muxOpts, "movflags", "+faststart", 0);
+    av_dict_set(&muxOpts,"use_editlist","1",0);
+    out.ctx->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
+    const int movieClock=exactMovieClock(out.ctx);
+    if(movieClock>0)av_dict_set_int(&muxOpts,"movie_timescale",movieClock,0);
     ret = avformat_write_header(out.ctx, &muxOpts);
     av_dict_free(&muxOpts);
     if (ret < 0) {

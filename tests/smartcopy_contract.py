@@ -45,8 +45,12 @@ def frame_hashes(path):
 
 
 def audio_hash(path):
-    return hashlib.sha256(ffmpeg("-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le",
-                                 "-f", "s16le", "-")).hexdigest()
+    raw = ffmpeg("-i", path, "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "-")
+    a = probe(path, "-select_streams", "a:0", "-show_packets", "-show_streams", "-show_data_hash", "sha256")
+    print("Audio diagnostics", path.name, len(raw), hashlib.sha256(raw).hexdigest(),
+          "stream", a["streams"][0].get("duration_ts"), a["streams"][0].get("start_pts"),
+          "first", a["packets"][0], "last", a["packets"][-1], flush=True)
+    return hashlib.sha256(raw).hexdigest()
 
 
 def fixture(root):

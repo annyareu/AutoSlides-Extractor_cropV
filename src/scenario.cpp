@@ -191,6 +191,7 @@ QString ASEScenario::validate(const QJsonObject& scenario,bool allowExternal){
         }
         if(s.contains("fallback")){
             auto f=s.value("fallback").toObject();auto codes=f.value("exitCodes").toArray();
+            if(!f.value("errorContains").isString()||f.value("errorContains").toString().trimmed().isEmpty())return id+": fallback requires an explicit errorContains condition";
             if(kind=="external"||!f.value("args").isArray()||codes.isEmpty())return id+": invalid fallback";
             const auto err=checkArgs(f.value("args").toArray(),kind);if(!err.isEmpty())return id+": fallback "+err;
             for(auto c:codes)if(c.toInt()<3||c.toInt()>7)return id+": fallback may only name explicit operation failure codes 3..7";
@@ -211,7 +212,7 @@ int ASEScenario::runCli(const QStringList& argv){
     QCommandLineOption tokenOpt("cancel-file","Create this file to cancel.","path");
     QCommandLineOption jsonOpt("json","Emit NDJSON (always enabled for scenarios).");
     for(const auto& opt:{caps,profileOpt,scenarioOpt,validateOpt,videoOpt,outOpt,resumeOpt,roiOpt,allow,tokenOpt,jsonOpt})p.addOption(opt);
-    QJsonObject report;QString reportPath;
+    QJsonObject report;QString reportPath;bool ownsReport=false;
     try{
         require(p.parse(argv),p.errorText());
         if(p.isSet(caps)){
@@ -236,7 +237,7 @@ int ASEScenario::runCli(const QStringList& argv){
         const QString snapshot=QDir(run).filePath("scenario.json"),settings=QDir(run).filePath("settings.ini"),
             regions=QDir(run).filePath("analysis-regions.json");
         reportPath=QDir(run).filePath("run.json");
-        QString token=p.value(tokenOpt);if(token.isEmpty())token=QDir(run).filePath("cancel.request");
+        QString token=p.value(tokenOpt);if(token.isEmpty())token=QDir(run).filePath("cancel-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".request");
         auto oldSig=std::signal(SIGINT,sig);auto oldTerm=std::signal(SIGTERM,sig);Q_UNUSED(oldSig);Q_UNUSED(oldTerm);
         const auto settingsPath=SettingsStore::filePath();
         const QString settingsHash=QFileInfo::exists(settingsPath)?fileHash(settingsPath):sha({});
@@ -268,6 +269,7 @@ int ASEScenario::runCli(const QStringList& argv){
             if(p.isSet(roiOpt))require(QFile::copy(p.value(roiOpt),regions),"Cannot snapshot ROI");
             report={{"version",1},{"identity",identity},{"scenario",snapshot},{"run",run},{"status","running"},{"steps",QJsonObject{}}};save(reportPath,report);
         }
+        ownsReport=true;
         emitLine("scenario_start",{{"run",run},{"report",reportPath},{"cancelFile",token}});
         QJsonObject states=report.value("steps").toObject(),paths;
         bool dirty=false,warnings=false;int exitCode=0;
@@ -308,15 +310,16 @@ int ASEScenario::runCli(const QStringList& argv){
                 for(auto a:args)child<<substitute(a,video,run,work,paths);
                 QProcess process;process.setProgram(program);process.setArguments(child);process.setWorkingDirectory(QDir::currentPath());
                 if(kind=="external")process.setWorkingDirectory(work);
-                QProcessEnvironment env=QProcessEnvironment::systemEnvironment();env.insert("ASE_CANCEL_FILE",token);env.insert("ASE_SETTINGS_FILE",settings);process.setProcessEnvironment(env);
+                const QString childToken=QDir(work).filePath("cancel.request");
+                QProcessEnvironment env=QProcessEnvironment::systemEnvironment();env.insert("ASE_CANCEL_FILE",childToken);env.insert("ASE_SETTINGS_FILE",settings);process.setProcessEnvironment(env);
                 QFile out(QDir(work).filePath("stdout.ndjson")),err(QDir(work).filePath("stderr.log"));
                 require(out.open(QIODevice::WriteOnly)&&err.open(QIODevice::WriteOnly),"Cannot open step logs");
                 update(id,{{"status","running"},{"attempt",attempt+1},{"work",work},{"program",program},{"args",QJsonArray::fromStringList(child)}});
                 QElapsedTimer timer;timer.start();process.start();
                 bool started=process.waitForStarted(10000),timedOut=false,cancelled=false;QByteArray pending;
-                QJsonArray events;
+                QJsonArray events;QByteArray errorTail;
                 auto drain=[&]{
-                    auto bytes=process.readAllStandardOutput();out.write(bytes);err.write(process.readAllStandardError());
+                    auto bytes=process.readAllStandardOutput();out.write(bytes);const auto errorBytes=process.readAllStandardError();err.write(errorBytes);errorTail+=errorBytes;if(errorTail.size()>262144)errorTail=errorTail.right(262144);
                     pending+=bytes;while(pending.contains('\n')){
                         const auto end=pending.indexOf('\n');auto line=pending.left(end);pending.remove(0,end+1);
                         auto event=QJsonDocument::fromJson(line).object();if(event.isEmpty())continue;
@@ -331,18 +334,19 @@ int ASEScenario::runCli(const QStringList& argv){
                     if(cancel(token)){cancelled=true;if(stopping<0)stopping=timer.elapsed();}
                     if(timer.elapsed()>qint64(st.value("timeoutSec").toInt(14400))*1000){timedOut=true;if(stopping<0)stopping=timer.elapsed();}
                     if(stopping>=0){
-                        if(timedOut&&!cancelled){QFile f(token);if(!f.exists())f.open(QIODevice::WriteOnly);}
+                        {QFile f(childToken);if(!f.exists())f.open(QIODevice::WriteOnly);}
                         if(timer.elapsed()-stopping>10000){process.terminate();if(!process.waitForFinished(2000)){process.kill();process.waitForFinished(2000);}}
                     }
                 }
                 drain();out.flush();err.flush();out.close();err.close();
                 int rc=started&&process.exitStatus()==QProcess::NormalExit?process.exitCode():-1;
-                if(rc==130||rc==143)cancelled=true;
-                QJsonArray outputs;QString reason;
+                if(!timedOut&&(rc==130||rc==143))cancelled=true;
+                QJsonArray outputs;QString reason;bool stepWarning=attempt>0;
                 try{
                     require(started,"Process failed to start: "+process.errorString());
                     require(!timedOut,"Step timed out");require(!cancelled,"Cancelled");require(rc==0,"Child exit "+QString::number(rc));
                     if(kind=="external"){
+                        require(fileHash(video)==identity.value("videoSha256").toString(),"External process modified source video");
                         for(auto v:st.value("outputs").toArray()){
                             auto o=v.toObject();const auto path=QDir(work).filePath(o.value("path").toString()),type=o.value("type").toString();
                             require(below(work,path)&&verifyOutput(path,type),"Missing/invalid external output "+path);outputs.append(outputInfo(path,type));
@@ -361,17 +365,17 @@ int ASEScenario::runCli(const QStringList& argv){
                             const auto doc=json(map);require(doc.value("reviewed")==false&&doc.value("provenance")=="auto_conservative","Invalid automatic map provenance");
                             outputs.append(outputInfo(map,"json"));
                         }
-                        if(done.value("status")=="completed_with_warnings")warnings=true;
+                        if(done.value("status")=="completed_with_warnings")stepWarning=true;
                     }
-                    success=true;
+                    warnings=warnings||stepWarning;success=true;
                 }catch(const std::exception& e){reason=QString::fromUtf8(e.what());}
-                state={{"status",success?(attempt?"completed_with_warnings":"completed"):(cancelled?"cancelled":"failed")},
+                state={{"status",success?(stepWarning?"completed_with_warnings":"completed"):(cancelled?"cancelled":"failed")},
                     {"exitCode",rc},{"reason",reason},{"work",work},{"program",program},{"args",QJsonArray::fromStringList(child)},
                     {"stdout",QDir(work).filePath("stdout.ndjson")},{"stderr",QDir(work).filePath("stderr.log")},{"outputs",outputs},{"events",events}};
                 attempts.append(state);state.insert("attempts",attempts);update(id,state);
                 if(success){paths.insert(id,outputs.first().toObject().value("path"));break;}
                 if(cancelled||timedOut||cancel(token)){exitCode=cancelled?130:8;break;}
-                bool retry=false;if(!attempt)for(auto code:fallback.value("exitCodes").toArray())if(code.toInt()==rc)retry=true;
+                bool retry=false;if(!attempt&&!fallback.value("errorContains").toString().isEmpty()&&QString::fromUtf8(errorTail).contains(fallback.value("errorContains").toString(),Qt::CaseInsensitive))for(auto code:fallback.value("exitCodes").toArray())if(code.toInt()==rc)retry=true;
                 if(!retry)break;
             }
             if(exitCode)break;
@@ -380,12 +384,13 @@ int ASEScenario::runCli(const QStringList& argv){
                 else {exitCode=8;break;}
             }
         }
+        require(fileHash(video)==identity.value("videoSha256").toString(),"Source video changed during scenario");
         report.insert("status",exitCode==130?"cancelled":exitCode?"failed":warnings?"completed_with_warnings":"completed");
         report.insert("exitCode",exitCode);report.insert("outputs",paths);save(reportPath,report);
         emitLine("scenario_done",{{"status",report.value("status")},{"report",reportPath},{"outputs",paths},{"exitCode",exitCode}});
         return exitCode;
     }catch(const std::exception& e){
-        const auto error=QString::fromUtf8(e.what());if(!reportPath.isEmpty()&&!report.isEmpty()){report.insert("status","failed");report.insert("reason",error);try{save(reportPath,report);}catch(...){}}
+        const auto error=QString::fromUtf8(e.what());if(ownsReport&&!reportPath.isEmpty()&&!report.isEmpty()){report.insert("status","failed");report.insert("reason",error);try{save(reportPath,report);}catch(...){}}
         emitLine("scenario_error",{{"message",error},{"report",reportPath},{"exitCode",8}});return 8;
     }
 }

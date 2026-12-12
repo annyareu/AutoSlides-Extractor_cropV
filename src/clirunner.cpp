@@ -438,6 +438,7 @@ int CliRunner::run(const QStringList& arguments)
             uninstallSignalHandlers();return EXIT_BAD_INPUT;
         }
         slideCount=VideoExporter::slideImagesInOrder(slidesDir).size();
+        const QString priorDecode=QDir(slidesDir).filePath("decode-issues.json");if(QFileInfo::exists(priorDecode))m_decodeReport=priorDecode;
         if(m_jsonMode)emitEvent("slides_loaded",QJsonObject{{"slidesDir",slidesDir},{"count",slideCount}});
     }else
 #endif
