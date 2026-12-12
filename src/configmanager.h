@@ -55,6 +55,8 @@ struct AppConfig {
     int downsampleWidth;
     int downsampleHeight;
     int chunkSize;
+    QString videoDecoder="Auto";
+    bool videoDecoderFallback=true;
 
     // Output settings
     int jpegQuality;

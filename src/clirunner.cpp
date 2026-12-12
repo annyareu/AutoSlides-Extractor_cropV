@@ -483,6 +483,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         QStringLiteral("Downsample width in pixels."), QStringLiteral("w"));
     QCommandLineOption dsHeightOpt(QStringLiteral("downsample-height"),
         QStringLiteral("Downsample height in pixels."), QStringLiteral("h"));
+    QCommandLineOption decoderOpt("video-decoder","Video decoder: Auto|CPU|CUDA|D3D11VA|DXVA2|VAAPI|VDPAU|VideoToolbox.","name");
+    QCommandLineOption decoderFallbackOpt("video-decoder-fallback","Allow CPU fallback for explicit hardware selection: true|false.","bool");
     QCommandLineOption chunkOpt(QStringLiteral("chunk-size"),
         QStringLiteral("Frame chunk size."), QStringLiteral("n"));
     QCommandLineOption writeTimelineOpt(QStringLiteral("write-timeline"),
@@ -598,6 +600,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     parser.addOption(dsWidthOpt);
     parser.addOption(dsHeightOpt);
     parser.addOption(chunkOpt);
+    parser.addOption(decoderOpt);parser.addOption(decoderFallbackOpt);
 #ifndef AUTOSLIDES_ELECTRON_HELPER
     parser.addOption(jpegOpt);
     parser.addOption(phashRedundantOpt);
@@ -748,6 +751,17 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         int v = parser.value(chunkOpt).toInt(&ok);
         if (!ok || v <= 0) { *errorOut = QStringLiteral("--chunk-size must be a positive integer"); return false; }
         m_config.chunkSize = v;
+    }
+    if(parser.isSet(decoderOpt)){
+        const QString name=parser.value(decoderOpt).toLower();
+        const QStringList choices={"auto","cpu","cuda","d3d11va","dxva2","vaapi","vdpau","videotoolbox"};
+        if(!choices.contains(name)){*errorOut="Invalid --video-decoder";return false;}
+        m_config.videoDecoder=parser.value(decoderOpt);
+    }
+    if(parser.isSet(decoderFallbackOpt)){
+        const auto v=parser.value(decoderFallbackOpt).toLower();
+        if(v!="true"&&v!="false"){*errorOut="--video-decoder-fallback must be true or false";return false;}
+        m_config.videoDecoderFallback=v=="true";
     }
     m_config.writeTimeline = parser.isSet(writeTimelineOpt);
 #ifdef AUTOSLIDES_ELECTRON_HELPER // --- helper: no post-processing state to parse ---

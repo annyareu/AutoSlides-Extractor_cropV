@@ -214,6 +214,8 @@ public:
      * @return Error message string
      */
     const std::string& getLastError() const { return m_lastError; }
+    void setBackendPreference(std::string name,bool fallback){m_requestedBackend=std::move(name);m_allowCpuFallback=fallback;}
+    const std::string& backendDiagnostic() const {return m_backendDiagnostic;}
     bool colorAssumed() const { return m_colorAssumed; }
     const std::vector<ASEDecode::Issue>& decodeIssues() const { return m_decodeIssues; }
     bool decodeIncomplete() const { return m_decodeIncomplete; }
@@ -331,6 +333,9 @@ private:
     // Error handling
     std::string m_lastError;
     bool m_colorAssumed = false;
+    std::string m_requestedBackend="Auto",m_backendDiagnostic;
+    bool m_allowCpuFallback=true;
+    AVPixelFormat m_requestedPixelFormat=AV_PIX_FMT_NONE;
     std::vector<ASEDecode::Issue> m_decodeIssues;
     bool m_decodeIncomplete=false;
 

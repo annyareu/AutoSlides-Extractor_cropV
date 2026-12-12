@@ -17,6 +17,21 @@ ProcessingTab::ProcessingTab(QWidget* parent)
     tabLayout->setSpacing(12);
     tabLayout->setContentsMargins(12, 12, 12, 12);
 
+    auto* decoderGroup=new QGroupBox("Video decoder (independent of ML)",this);
+    auto* decoderLayout=new QVBoxLayout(decoderGroup);
+    m_decoderCombo=new QComboBox(decoderGroup);
+    m_decoderCombo->addItems({"Auto","CPU","CUDA"});
+#ifdef Q_OS_WIN
+    m_decoderCombo->addItems({"D3D11VA","DXVA2"});
+#elif defined(Q_OS_MAC)
+    m_decoderCombo->addItem("VideoToolbox");
+#elif defined(Q_OS_LINUX)
+    m_decoderCombo->addItems({"VAAPI","VDPAU"});
+#endif
+    m_decoderFallback=new QCheckBox("Continue on CPU if requested accelerator cannot decode",decoderGroup);
+    decoderLayout->addWidget(m_decoderCombo);decoderLayout->addWidget(m_decoderFallback);
+    tabLayout->addWidget(decoderGroup);
+
     // === SSIM THRESHOLD SETTINGS ===
     QGroupBox* ssimGroup = new QGroupBox("SSIM Threshold", this);
     QGridLayout* ssimLayout = new QGridLayout(ssimGroup);
@@ -160,6 +175,8 @@ void ProcessingTab::load(const AppConfig& config)
     m_customSSIMSpinBox->setValue(config.customSSIMThreshold);
     onSSIMPresetChanged(); // Update custom spinbox state
 
+    m_decoderCombo->setCurrentIndex(qMax(0,m_decoderCombo->findText(config.videoDecoder,Qt::MatchFixedString)));
+    m_decoderFallback->setChecked(config.videoDecoderFallback);
     m_chunkSizeSpinBox->setValue(config.chunkSize);
     m_jpegQualitySpinBox->setValue(config.jpegQuality);
     m_writeTimelineCheckBox->setChecked(config.writeTimeline);
@@ -175,6 +192,8 @@ void ProcessingTab::store(AppConfig& config) const
 {
     config.ssimPreset = static_cast<SSIMPreset>(m_ssimPresetCombo->currentData().toInt());
     config.customSSIMThreshold = m_customSSIMSpinBox->value();
+    config.videoDecoder=m_decoderCombo->currentText();
+    config.videoDecoderFallback=m_decoderFallback->isChecked();
     config.chunkSize = m_chunkSizeSpinBox->value();
     config.jpegQuality = m_jpegQualitySpinBox->value();
     config.writeTimeline = m_writeTimelineCheckBox->isChecked();

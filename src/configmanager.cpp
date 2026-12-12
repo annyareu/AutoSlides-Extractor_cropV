@@ -125,6 +125,8 @@ AppConfig ConfigManager::loadConfig()
     config.downsampleWidth = m_settings->value(KEY_DOWNSAMPLE_WIDTH, config.downsampleWidth).toInt();
     config.downsampleHeight = m_settings->value(KEY_DOWNSAMPLE_HEIGHT, config.downsampleHeight).toInt();
     config.chunkSize = m_settings->value(KEY_CHUNK_SIZE, config.chunkSize).toInt();
+    config.videoDecoder=m_settings->value("videoDecoder",config.videoDecoder).toString();
+    config.videoDecoderFallback=m_settings->value("videoDecoderFallback",true).toBool();
     config.jpegQuality = m_settings->value(KEY_JPEG_QUALITY, config.jpegQuality).toInt();
     config.writeTimeline = m_settings->value(KEY_WRITE_TIMELINE, config.writeTimeline).toBool();
 
@@ -174,6 +176,8 @@ bool ConfigManager::saveConfig(const AppConfig& config)
     m_settings->setValue(KEY_DOWNSAMPLE_WIDTH, config.downsampleWidth);
     m_settings->setValue(KEY_DOWNSAMPLE_HEIGHT, config.downsampleHeight);
     m_settings->setValue(KEY_CHUNK_SIZE, config.chunkSize);
+    m_settings->setValue("videoDecoder",config.videoDecoder);
+    m_settings->setValue("videoDecoderFallback",config.videoDecoderFallback);
     m_settings->setValue(KEY_JPEG_QUALITY, config.jpegQuality);
     m_settings->setValue(KEY_WRITE_TIMELINE, config.writeTimeline);
 

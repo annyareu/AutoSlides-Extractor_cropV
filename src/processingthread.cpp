@@ -227,8 +227,9 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         HardwareDecoder tempDecoder;
         // Use toUtf8() for proper cross-platform path encoding
         std::string videoPathStr = video->filePath.toUtf8().toStdString();
+        tempDecoder.setBackendPreference(m_config.videoDecoder.toStdString(),m_config.videoDecoderFallback);
         if (!tempDecoder.openVideo(videoPathStr)) {
-            throw std::runtime_error("Failed to open video for analysis");
+            throw std::runtime_error("Failed to open video for analysis: "+tempDecoder.getLastError());
         }
 
         // Get video information and hardware acceleration method
@@ -243,7 +244,7 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
                          .arg(videoInfo.frameRate, 0, 'f', 2)
                          .arg(videoInfo.avgIFrameInterval, 0, 'f', 2)
                          .arg(videoInfo.isScreenRecording ? "Yes" : "No")
-                         .arg(hwMethod);
+                         .arg(hwMethod+QString(" [requested=%1; %2]").arg(m_config.videoDecoder,QString::fromStdString(tempDecoder.backendDiagnostic())));
         emit videoInfoLogged(videoIndex, infoLog);
 
         // Close temporary decoder
@@ -464,9 +465,10 @@ void ProcessingThread::producerThread(const std::string& videoPath, int chunkSiz
             m_currentDecoder = nullptr;
         });
 
+        decoder.setBackendPreference(m_config.videoDecoder.toStdString(),m_config.videoDecoderFallback);
         if (!decoder.openVideo(videoPath)) {
             QMutexLocker locker(&m_mutex);
-            m_currentError = "Failed to open video for chunk extraction";
+            m_currentError = "Failed to open video for chunk extraction: "+QString::fromStdString(decoder.getLastError());
             return;
         }
 

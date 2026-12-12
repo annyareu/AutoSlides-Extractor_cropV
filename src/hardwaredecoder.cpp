@@ -4,6 +4,7 @@
 #include <iostream>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
 
 // Static member initialization
 bool HardwareDecoder::s_ffmpegInitialized = false;
@@ -132,15 +133,7 @@ bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProper
         m_videoInfo.frameRate = 25.0; // Default fallback
     }
 
-    // Try hardware acceleration first, fallback to software
-    if (!preferHardware || !setupHardwareDecoder()) {
-        if (!setupSoftwareDecoder()) {
-            m_lastError = "Could not setup decoder";
-            return false;
-        }
-    }
-
-    // Allocate frames and packet
+    // Allocate frames and packet before a real hardware decode/transfer probe
     m_frame = av_frame_alloc();
     m_frameRGB = av_frame_alloc();
     m_packet = av_packet_alloc();
@@ -149,6 +142,34 @@ bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProper
         m_lastError = "Could not allocate frames or packet";
         return false;
     }
+
+    std::string requested=m_requestedBackend;
+    std::transform(requested.begin(),requested.end(),requested.begin(),[](unsigned char c){return char(std::tolower(c));});
+    m_backendDiagnostic.clear();
+    const bool hardwareRequested=preferHardware&&requested!="cpu";
+    bool hardwareOk=false;
+    if(hardwareRequested){
+        hardwareOk=setupHardwareDecoder();
+        if(!hardwareOk&&requested!="auto"&&!m_allowCpuFallback){
+            m_lastError="Requested video decoder "+m_requestedBackend+" failed initialization or real frame decode: "+m_backendDiagnostic;return false;
+        }
+    }
+    if(!hardwareOk){
+        avcodec_free_context(&m_codecContext);av_buffer_unref(&m_hwDeviceContext);av_frame_free(&m_hwFrame);
+        m_codecContext=avcodec_alloc_context3(m_codec);
+        if(!m_codecContext||avcodec_parameters_to_context(m_codecContext,codecParams)<0||!setupSoftwareDecoder()){
+            m_lastError="Could not setup CPU decoder";return false;
+        }
+        m_hwDeviceType=AV_HWDEVICE_TYPE_NONE;
+        if(hardwareRequested)m_backendDiagnostic="CPU fallback: "+m_backendDiagnostic;
+        else m_backendDiagnostic="CPU explicitly selected";
+    }
+    // A real probe reads packets; rewind before further analysis or extraction.
+    const auto* stream=m_formatContext->streams[m_videoStreamIndex];
+    if(av_seek_frame(m_formatContext,m_videoStreamIndex,stream->start_time==AV_NOPTS_VALUE?0:stream->start_time,AVSEEK_FLAG_BACKWARD)<0){
+        m_lastError="Cannot rewind decoder after probe";return false;
+    }
+    avcodec_flush_buffers(m_codecContext);
 
     // Analyze video properties
     if (analyzeProperties) {
@@ -224,60 +245,69 @@ std::vector<AVHWDeviceType> HardwareDecoder::getPreferredHardwareDeviceTypes()
 
 bool HardwareDecoder::setupHardwareDecoder()
 {
-    // Get preferred hardware device types for current platform
-    std::vector<AVHWDeviceType> deviceTypes = getPreferredHardwareDeviceTypes();
-
-    // Try each device type in order of preference
-    for (AVHWDeviceType deviceType : deviceTypes) {
-        if (tryHardwareDeviceType(deviceType)) {
-            m_hwDeviceType = deviceType;
-            m_useHardwareAcceleration = true;
-            return true;
-        }
+    auto devices=getPreferredHardwareDeviceTypes();
+    std::string requested=m_requestedBackend;
+    std::transform(requested.begin(),requested.end(),requested.begin(),[](unsigned char c){return char(std::tolower(c));});
+    if(requested!="auto"){
+        const auto device=av_hwdevice_find_type_by_name(requested.c_str());
+        devices.clear();if(device!=AV_HWDEVICE_TYPE_NONE)devices.push_back(device);
     }
-
+    const auto* stream=m_formatContext->streams[m_videoStreamIndex];
+    for(auto device:devices){
+        if(m_shouldCancel)return false;
+        avcodec_free_context(&m_codecContext);av_buffer_unref(&m_hwDeviceContext);av_frame_free(&m_hwFrame);
+        m_codecContext=avcodec_alloc_context3(m_codec);m_useHardwareAcceleration=false;
+        if(!m_codecContext||avcodec_parameters_to_context(m_codecContext,stream->codecpar)<0)return false;
+        const char* name=av_hwdevice_get_type_name(device);
+        const std::string label=name?name:"unknown";
+        if(!tryHardwareDeviceType(device)){m_backendDiagnostic+=label+": init failed; ";continue;}
+        m_hwDeviceType=device;m_useHardwareAcceleration=true;
+        const int64_t origin=stream->start_time==AV_NOPTS_VALUE?0:stream->start_time;
+        if(av_seek_frame(m_formatContext,m_videoStreamIndex,origin,AVSEEK_FLAG_BACKWARD)<0){
+            m_backendDiagnostic+=label+": seek failed; ";continue;
+        }
+        avcodec_flush_buffers(m_codecContext);
+        bool valid=false;
+        auto inspect=[&](AVFrame* frame){
+            cv::Mat rgb;
+            if(frame->hw_frames_ctx&&!(frame->flags&AV_FRAME_FLAG_CORRUPT)&&!frame->decode_error_flags&&convertFrameToMat(frame,rgb)&&!rgb.empty())valid=true;
+        };
+        for(int packets=0;packets<512&&!valid&&!m_shouldCancel;++packets){
+            int ret=av_read_frame(m_formatContext,m_packet);
+            if(ret<0){if(ret==AVERROR_EOF)sendPacketAndDrain(nullptr,inspect);break;}
+            bool ok=true;if(m_packet->stream_index==m_videoStreamIndex)ok=sendPacketAndDrain(m_packet,inspect);
+            av_packet_unref(m_packet);if(!ok)break;
+        }
+        if(valid){m_backendDiagnostic+=label+": hardware frame and transfer verified";return true;}
+        m_backendDiagnostic+=label+": no valid hardware frame; ";
+    }
+    m_useHardwareAcceleration=false;
+    if(m_backendDiagnostic.empty())m_backendDiagnostic="Requested backend unavailable in this FFmpeg build";
     return false;
 }
 
 bool HardwareDecoder::tryHardwareDeviceType(AVHWDeviceType deviceType)
 {
-    // Check if codec supports this hardware device type
-    for (int i = 0;; i++) {
-        const AVCodecHWConfig* config = avcodec_get_hw_config(m_codec, i);
-        if (!config) {
-            // No more hardware configs available for this codec
-            return false;
-        }
-
-        if (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX &&
-            config->device_type == deviceType) {
-            // This device type is supported by the codec
-            break;
+    m_requestedPixelFormat=AV_PIX_FMT_NONE;
+    for(int i=0;;++i){
+        const auto* config=avcodec_get_hw_config(m_codec,i);
+        if(!config)break;
+        if((config->methods&AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)&&config->device_type==deviceType){
+            m_requestedPixelFormat=config->pix_fmt;break;
         }
     }
-
-    // Create hardware device context
-    if (av_hwdevice_ctx_create(&m_hwDeviceContext, deviceType, nullptr, nullptr, 0) < 0) {
-        return false;
-    }
-
-    // Set hardware device context
-    m_codecContext->hw_device_ctx = av_buffer_ref(m_hwDeviceContext);
-
-    // Open codec
-    if (avcodec_open2(m_codecContext, m_codec, nullptr) < 0) {
-        av_buffer_unref(&m_hwDeviceContext);
-        m_hwDeviceContext = nullptr;
-        return false;
-    }
-
-    // Allocate hardware frame
-    m_hwFrame = av_frame_alloc();
-    if (!m_hwFrame) {
-        return false;
-    }
-
-    return true;
+    if(m_requestedPixelFormat==AV_PIX_FMT_NONE)return false;
+    if(av_hwdevice_ctx_create(&m_hwDeviceContext,deviceType,nullptr,nullptr,0)<0)return false;
+    m_codecContext->hw_device_ctx=av_buffer_ref(m_hwDeviceContext);
+    if(!m_codecContext->hw_device_ctx)return false;
+    m_codecContext->opaque=this;
+    m_codecContext->get_format=[](AVCodecContext* c,const AVPixelFormat* formats)->AVPixelFormat{
+        const auto* self=static_cast<HardwareDecoder*>(c->opaque);
+        for(auto p=formats;*p!=AV_PIX_FMT_NONE;++p)if(*p==self->m_requestedPixelFormat)return *p;
+        return AV_PIX_FMT_NONE; // do not silently decode on CPU while claiming hardware
+    };
+    if(avcodec_open2(m_codecContext,m_codec,nullptr)<0)return false;
+    m_hwFrame=av_frame_alloc();return m_hwFrame!=nullptr;
 }
 
 bool HardwareDecoder::setupSoftwareDecoder()

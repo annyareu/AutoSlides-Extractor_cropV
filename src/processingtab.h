@@ -37,6 +37,8 @@ private slots:
 
 private:
     QComboBox* m_ssimPresetCombo = nullptr;
+    QComboBox* m_decoderCombo=nullptr;
+    QCheckBox* m_decoderFallback=nullptr;
     QDoubleSpinBox* m_customSSIMSpinBox = nullptr;
     QSpinBox* m_chunkSizeSpinBox = nullptr;
     QSpinBox* m_jpegQualitySpinBox = nullptr;
