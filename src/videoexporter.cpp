@@ -1,5 +1,6 @@
 #include "videoexporter.h"
 #include "muxclock.h"
+#include "isobmffclock.h"
 #include "colorconversion.h"
 #include <QCryptographicHash>
 #include <QByteArrayView>
@@ -674,10 +675,12 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
     out.opened = true;
     AVDictionary* muxOpts = nullptr;
-    av_dict_set(&muxOpts, "movflags", "+faststart", 0);
+    const bool preserveMp4Audio=copyAudio&&std::abs(audio.originSeconds)<1e-9&&audio.fmt->iformat&&QString::fromUtf8(audio.fmt->iformat->name).contains("mp4");
+    if(!preserveMp4Audio)av_dict_set(&muxOpts,"movflags","+faststart",0);
     av_dict_set(&muxOpts,"use_editlist","1",0);
     out.ctx->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
-    const int movieClock=exactMovieClock(out.ctx);
+    int movieClock=exactMovieClock(out.ctx);
+    if(preserveMp4Audio){try{movieClock=ASEMp4::movieClock(options.audioSourcePath);}catch(const std::exception& e){av_dict_free(&muxOpts);return fail(QString::fromUtf8(e.what()));}}
     if(movieClock>0)av_dict_set_int(&muxOpts,"movie_timescale",movieClock,0);
     ret = avformat_write_header(out.ctx, &muxOpts);
     av_dict_free(&muxOpts);
@@ -986,6 +989,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     out.opened = false;
     if (ret < 0) return fail(QStringLiteral("Cannot close MP4: %1").arg(avErr(ret)));
 
+    if(preserveMp4Audio){try{ASEMp4::preserveAudio(options.audioSourcePath,stagedPath,QList<quint32>{quint32(audio.fmt->streams[audio.stream]->id)});}catch(const std::exception& e){return fail(QString::fromUtf8(e.what()));}}
     // Reopen the finished file and check every packet before publication.
     AVFormatContext* verifiedRaw = nullptr;
     ret = avformat_open_input(&verifiedRaw, stagedPath.toUtf8().constData(), nullptr, nullptr);
@@ -1012,6 +1016,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
     if (ret != AVERROR_EOF || videoCount != result.frames || (wantAudio && audioCount == 0))
         return fail(QStringLiteral("Incomplete completed MP4"));
+    if(preserveMp4Audio&&(verified->streams[ai]->start_time!=audio.fmt->streams[audio.stream]->start_time||verified->streams[ai]->duration!=audio.fmt->streams[audio.stream]->duration))return fail(QStringLiteral("Copied audio stream clock differs"));
     if(copyAudio&&(copiedAudioPackets!=audioCount||originalAudio.result()!=checkedAudio.result()))
         return fail(QStringLiteral("Copied audio packets differ after muxing"));
     verified.reset();

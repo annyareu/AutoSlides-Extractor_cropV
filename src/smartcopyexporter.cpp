@@ -3,6 +3,7 @@
 // Sparse stills occupy existing decode-time slots. No full-video re-encode.
 #include "smartcopyexporter.h"
 #include "muxclock.h"
+#include "isobmffclock.h"
 #include "hardwaredecoder.h"
 #include "autocontent.h"
 #include <QSaveFile>
@@ -374,8 +375,8 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             still=std::make_unique<StillEncoder>(v,options.crf);
         avCheck(avio_open(&out.p->pb,stagedPath.toUtf8().constData(),AVIO_FLAG_WRITE),"Open temporary MP4");
         AVDictionary* mux=nullptr;
-        av_dict_set(&mux,"movflags","+faststart",0);av_dict_set(&mux,"use_editlist","1",0);
-        const int movieClock=exactMovieClock(out.p);require(movieClock>0,"Incompatible MP4 movie clock");
+        av_dict_set(&mux,"use_editlist","1",0);
+        const int movieClock=ASEMp4::movieClock(source);
         av_dict_set_int(&mux,"movie_timescale",movieClock,0);
         av_dict_set(&mux,"video_track_timescale",QByteArray::number(tb.den).constData(),0);
         ret=avformat_write_header(out.p,&mux);av_dict_free(&mux);avCheck(ret,"Write MP4 header");
@@ -427,6 +428,8 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         require(ret==AVERROR_EOF&&k==plan.entries.size()&&frameIndex==stamps.size(),"Incomplete source copy");
         avCheck(av_write_trailer(out.p),"Finalize MP4");avCheck(avio_closep(&out.p->pb),"Close MP4");
         input.reset();report(.75);
+        QList<quint32> audioTracks;for(unsigned i=0;i<in->nb_streams;++i)if(int(i)!=vi)audioTracks.append(quint32(in->streams[i]->id));
+        ASEMp4::preserveAudio(source,stagedPath,audioTracks);
         auto check=openInput(stagedPath);
         require(check->nb_streams==in->nb_streams&&check->streams[vi]->duration==duration&&
                 check->streams[vi]->start_time==0&&check->streams[vi]->codecpar->width==p->width&&
@@ -457,7 +460,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         for(unsigned i=0;i<in->nb_streams;++i)
             require(equalDigest(*original[i],*finalHashes[i]),int(i)==vi?"Copied video packet contents or timestamps differ":"Copied audio data, timestamps, duration or skip-samples metadata differ");
         for(unsigned i=0;i<in->nb_streams;++i)if(int(i)!=vi){
-            require(check->streams[i]->start_time==in->streams[i]->start_time&&check->streams[i]->duration==in->streams[i]->duration,"Copied audio stream clock differs");
+            if(check->streams[i]->start_time!=in->streams[i]->start_time||check->streams[i]->duration!=in->streams[i]->duration)throw std::runtime_error(QString("Copied audio stream clock differs: source %1/%2, result %3/%4").arg(in->streams[i]->start_time).arg(in->streams[i]->duration).arg(check->streams[i]->start_time).arg(check->streams[i]->duration).toStdString());
         }
         check.reset();
         require(MotionMap::identity(source,id.value("durationUs").toInteger())==id,"Source changed during export");
