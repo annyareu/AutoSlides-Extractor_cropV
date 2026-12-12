@@ -46,8 +46,10 @@ bool TrashManager::renameAndMoveToTrash(const QString& filePath, const QString& 
         return moveToTrash(filePath);
     }
 
-    // Move renamed file to trash
-    return QFile::moveToTrash(newFilePath);
+    // A failed recycle operation must not silently rename or delete the original.
+    if(QFile::moveToTrash(newFilePath)) return true;
+    if(!QFile::rename(newFilePath,filePath)) qWarning()<<"Trash move and rollback failed; retained at"<<newFilePath;
+    return false;
 }
 
 int TrashManager::moveToTrash(const QStringList& filePaths)
@@ -241,43 +243,20 @@ bool TrashManager::restoreFromApplicationTrash(const QString& trashedFilename,
 
 int TrashManager::emptyApplicationTrash(const QString& baseOutputDir, bool moveToSystemTrash)
 {
-    QString trashDir = getTrashDirectory(baseOutputDir);
-
-    // Get all entries from metadata
-    QList<TrashEntry> entries = TrashMetadata::getEntries(trashDir);
-
-    int successCount = 0;
-
-    for (const TrashEntry& entry : entries) {
-        QString trashedPath = entry.getTrashedPath(baseOutputDir);
-
-        if (!QFile::exists(trashedPath)) {
-            qWarning() << "TrashManager: Trashed file does not exist:" << trashedPath;
+    const QString trashDir=getTrashDirectory(baseOutputDir);
+    const auto entries=TrashMetadata::getEntries(trashDir);
+    int successCount=0;
+    for(const auto& entry:entries) {
+        const auto path=entry.getTrashedPath(baseOutputDir);
+        const bool removed=QFile::exists(path) && (moveToSystemTrash?moveToTrash(path):QFile::remove(path));
+        if(!removed) {
+            qWarning()<<"TrashManager: retained failed or missing trash entry:"<<path;
             continue;
         }
-
-        if (moveToSystemTrash) {
-            // Move to system trash
-            if (moveToTrash(trashedPath)) {
-                successCount++;
-            }
-        } else {
-            // Delete permanently
-            if (QFile::remove(trashedPath)) {
-                successCount++;
-            } else {
-                qWarning() << "TrashManager: Failed to delete file:" << trashedPath;
-            }
-        }
+        ++successCount;
+        if(!TrashMetadata::removeEntry(trashDir,entry.trashedFilename))
+            qWarning()<<"TrashManager: failed to update metadata for"<<path;
     }
-
-    // Remove metadata file
-    QString metadataPath = TrashMetadata::getMetadataPath(trashDir);
-    if (QFile::exists(metadataPath)) {
-        QFile::remove(metadataPath);
-    }
-
-    qInfo() << "TrashManager: Emptied application trash:" << successCount << "files";
     return successCount;
 }
 
@@ -299,6 +278,10 @@ int TrashManager::emptyApplicationTrashForFolder(const QString& baseOutputDir,
 
         QString trashedPath = entry.getTrashedPath(baseOutputDir);
 
+        if (!QFile::exists(trashedPath)) {
+            qWarning()<<"TrashManager: retaining missing entry for review:"<<trashedPath;
+            continue;
+        }
         if (QFile::exists(trashedPath)) {
             bool ok = moveToSystemTrash ? moveToTrash(trashedPath)
                                          : QFile::remove(trashedPath);
@@ -346,8 +329,10 @@ int TrashManager::cleanupOldEntries(const QString& baseOutputDir, int retentionD
                 if (QFile::remove(trashedPath)) {
                     removedCount++;
                     qInfo() << "TrashManager: Removed old trash entry:" << entry.trashedFilename;
+                    continue;
                 }
             }
+            remainingEntries.append(entry);
         } else {
             // Keep entry
             remainingEntries.append(entry);

@@ -338,14 +338,18 @@ QString ProcessingThread::createOutputDirectory(const QString& videoPath, const 
     QFileInfo videoInfo(videoPath);
     QString videoName = videoInfo.baseName();
     if (m_config.compatibleMode) videoName = stripScreenPrefix(videoName);
-    QString outputDir = QDir(baseOutputDir).filePath("slides_" + videoName);
-
-    QDir dir;
-    if (!dir.mkpath(outputDir)) {
-        throw std::runtime_error("Failed to create output directory: " + outputDir.toUtf8().toStdString());
+    QDir parent(baseOutputDir);
+    if(!parent.exists()&&!QDir().mkpath(parent.absolutePath()))
+        throw std::runtime_error("Cannot create output root: "+baseOutputDir.toStdString());
+    const QString stem=QStringLiteral("slides_")+videoName;
+    for(int i=0;i<10000;++i) {
+        const QString name=i?stem+QStringLiteral("_ASE (%1)").arg(i):stem;
+        if(parent.mkdir(name)) return parent.filePath(name); // exclusive directory creation
+        const QFileInfo existing(parent.filePath(name));
+        if(!existing.exists()&&!existing.isSymLink())
+            throw std::runtime_error("Cannot create output directory: "+existing.absoluteFilePath().toStdString());
     }
-
-    return outputDir;
+    throw std::runtime_error("No unused output directory name");
 }
 
 int ProcessingThread::copySlides(const std::vector<std::string>& selectedSlides,

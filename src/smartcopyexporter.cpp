@@ -2,6 +2,7 @@
 // B-frame GOPs are retained whole, with original PTS/DTS and VCL NAL bytes.
 // Sparse stills occupy existing decode-time slots. No full-video re-encode.
 #include "smartcopyexporter.h"
+#include "colorconversion.h"
 #include "smartcopyplan.h"
 #include "motionmap.h"
 #include "timelinemetadata.h"
@@ -132,7 +133,9 @@ struct StillEncoder {
         codec->time_base=v->time_base;
         codec->framerate=v->avg_frame_rate.num>0&&v->avg_frame_rate.den>0?v->avg_frame_rate:AVRational{25,1};
         codec->sample_aspect_ratio={1,1};codec->thread_count=1;codec->gop_size=1;codec->max_b_frames=0;
-        codec->color_range=p->color_range;codec->colorspace=p->color_space;
+        const auto color=ASEColor::parameters(p);
+        require(color.supported,"Unsupported SDR color matrix or HDR transfer");
+        codec->color_range=color.range;codec->colorspace=color.space;
         codec->color_primaries=p->color_primaries;codec->color_trc=p->color_trc;
         codec->chroma_sample_location=p->chroma_location;
         avCheck(av_opt_set(codec->priv_data,"preset","medium",0),"Set x264 preset");
@@ -144,14 +147,12 @@ struct StillEncoder {
             "Set closed IDR encoding");
         avCheck(avcodec_open2(codec.get(),enc,nullptr),"Open still encoder");
         frame->width=width;frame->height=height;frame->format=AV_PIX_FMT_YUV420P;
+        ASEColor::tag(frame.get(),color);
         avCheck(av_frame_get_buffer(frame.get(),0),"Allocate still frame");
         sws.reset(sws_getContext(width,height,AV_PIX_FMT_BGR24,width,height,AV_PIX_FMT_YUV420P,
                                   SWS_BICUBIC,nullptr,nullptr,nullptr));
         require(bool(sws),"Cannot convert still image");
-        const int cs=p->color_space==AVCOL_SPC_BT470BG||p->color_space==AVCOL_SPC_SMPTE170M?
-            SWS_CS_ITU601:SWS_CS_ITU709;
-        const int* coeff=sws_getCoefficients(cs);
-        avCheck(sws_setColorspaceDetails(sws.get(),coeff,1,coeff,0,0,1<<16,1<<16),"Set color conversion");
+        require(ASEColor::toYuv(sws.get(),color),"Cannot configure still color conversion");
     }
     QByteArray encode(const QString& file,int index,Time pts){
         if(cached!=index){
@@ -208,10 +209,10 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         AVStream* v=in->streams[vi];const auto* p=v->codecpar;
         const AVRational tb=v->time_base,us{1,1000000};const Time duration=v->duration;
         require(p->codec_id==AV_CODEC_ID_H264&&p->codec_tag==MKTAG('a','v','c','1')&&
-                p->format==AV_PIX_FMT_YUV420P&&profileName(p->profile)&&p->width>0&&p->height>0&&
+                (p->format==AV_PIX_FMT_YUV420P||p->format==AV_PIX_FMT_YUVJ420P)&&profileName(p->profile)&&p->width>0&&p->height>0&&
                 p->width%2==0&&p->height%2==0&&p->field_order==AV_FIELD_PROGRESSIVE&&
                 p->color_trc!=AVCOL_TRC_SMPTE2084&&p->color_trc!=AVCOL_TRC_ARIB_STD_B67&&
-                p->color_range!=AVCOL_RANGE_JPEG&&(!p->sample_aspect_ratio.num||
+                ASEColor::parameters(p).supported&&(!p->sample_aspect_ratio.num||
                 p->sample_aspect_ratio.num==p->sample_aspect_ratio.den),
                 "Unsupported video format (need progressive, square-pixel SDR H.264 AVC1 yuv420p)");
 #if LIBAVCODEC_VERSION_MAJOR >= 61
@@ -224,6 +225,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                 std::abs(timeline.sourceStartTime)<1e-6&&
                 std::abs(timeline.sourceDuration-double(duration)*av_q2d(tb))<1.,
                 "Source/timeline clock differs");
+        if(ASEColor::parameters(p).guessed)result.warnings<<QStringLiteral("Source color tags incomplete; using deterministic HD/SD matrix and pixel-format range defaults.");
         const auto id=MotionMap::identity(source,av_rescale_q(duration,tb,us));
         const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
         QJsonObject oldRoi;

@@ -1,4 +1,5 @@
 #include "hardwaredecoder.h"
+#include "colorconversion.h"
 #include "memoryoptimizer.h"
 #include <iostream>
 #include <cmath>
@@ -712,7 +713,9 @@ bool HardwareDecoder::convertFrameToMat(AVFrame* frame, cv::Mat& mat)
     // frame itself: a hardware decoder can still return software frames.
     if (frame->hw_frames_ctx) {
         av_frame_unref(m_frame);
-        if (av_hwframe_transfer_data(m_frame, frame, 0) < 0) {
+        if (av_hwframe_transfer_data(m_frame, frame, 0) < 0 ||
+            av_frame_copy_props(m_frame, frame) < 0) {
+            m_lastError = "Cannot transfer hardware frame and its color metadata";
             return false;
         }
         sourceFrame = m_frame;
@@ -728,75 +731,30 @@ bool HardwareDecoder::convertFrameToMat(AVFrame* frame, cv::Mat& mat)
         return false;
     }
 
+    const auto spec=ASEColor::frame(sourceFrame,m_formatContext->streams[m_videoStreamIndex]->codecpar);
+    if (!ASEColor::toBgr(m_swsContext,spec)) {
+        m_lastError = "Unsupported color matrix/transfer or color conversion error";
+        return false;
+    }
+    if(spec.guessed) m_colorAssumed=true;
+
     // Convert straight into the Mat's own buffer (no intermediate copy)
     mat.create(sourceFrame->height, sourceFrame->width, CV_8UC3);
     uint8_t* dstData[4] = { mat.data, nullptr, nullptr, nullptr };
     int dstLinesize[4] = { static_cast<int>(mat.step[0]), 0, 0, 0 };
-    sws_scale(m_swsContext, sourceFrame->data, sourceFrame->linesize, 0, sourceFrame->height,
-              dstData, dstLinesize);
-
-    return true;
+    return sws_scale(m_swsContext, sourceFrame->data, sourceFrame->linesize, 0, sourceFrame->height,
+                     dstData, dstLinesize)==sourceFrame->height;
 }
 
 bool HardwareDecoder::convertFrameToFrameBuffer(AVFrame* frame, FrameBuffer& frameBuffer)
 {
-    if (!frame) {
-        return false;
-    }
-
-    AVFrame* sourceFrame = frame;
-
-    // If using hardware acceleration, transfer frame to system memory
-    if (m_useHardwareAcceleration && frame->format != AV_PIX_FMT_YUV420P) {
-        if (av_hwframe_transfer_data(m_frame, frame, 0) < 0) {
-            return false;
-        }
-        sourceFrame = m_frame;
-    }
-
-    // Setup conversion context if needed
-    if (!m_swsContext || !m_buffer) {
-        m_swsContext = sws_getCachedContext(m_swsContext,
-            sourceFrame->width, sourceFrame->height, (AVPixelFormat)sourceFrame->format,
-            sourceFrame->width, sourceFrame->height, AV_PIX_FMT_BGR24,
-            SWS_BILINEAR, nullptr, nullptr, nullptr
-        );
-
-        if (!m_swsContext) {
-            return false;
-        }
-
-        // Allocate buffer for RGB frame
-        m_bufferSize = av_image_get_buffer_size(AV_PIX_FMT_BGR24, sourceFrame->width, sourceFrame->height, 1);
-        m_buffer = (uint8_t*)av_malloc(m_bufferSize);
-
-        if (!m_buffer) {
-            return false;
-        }
-
-        av_image_fill_arrays(m_frameRGB->data, m_frameRGB->linesize, m_buffer,
-                           AV_PIX_FMT_BGR24, sourceFrame->width, sourceFrame->height, 1);
-    }
-
-    // Convert frame to BGR24
-    sws_scale(m_swsContext, sourceFrame->data, sourceFrame->linesize, 0, sourceFrame->height,
-              m_frameRGB->data, m_frameRGB->linesize);
-
-    // Calculate the actual data size needed
-    size_t dataSize = sourceFrame->height * m_frameRGB->linesize[0];
-
-    // Allocate aligned memory for the FrameBuffer
-    uint8_t* alignedData = static_cast<uint8_t*>(AlignedAllocator::allocate(dataSize, 32));
-    if (!alignedData) {
-        return false;
-    }
-
-    // Copy data to aligned buffer (this is the only copy, but it's to aligned memory)
-    std::memcpy(alignedData, m_frameRGB->data[0], dataSize);
-
-    // Create FrameBuffer that takes ownership of the aligned data
-    frameBuffer = FrameBuffer(alignedData, sourceFrame->height, sourceFrame->width, CV_8UC3, dataSize);
-
+    cv::Mat image;
+    if(!convertFrameToMat(frame,image) || !image.isContinuous()) return false;
+    const size_t dataSize=image.total()*image.elemSize();
+    auto* alignedData=static_cast<uint8_t*>(AlignedAllocator::allocate(dataSize,32));
+    if(!alignedData) return false;
+    std::memcpy(alignedData,image.data,dataSize);
+    frameBuffer=FrameBuffer(alignedData,image.rows,image.cols,CV_8UC3,dataSize);
     return frameBuffer.isValid();
 }
 
@@ -1035,6 +993,7 @@ void HardwareDecoder::close()
     m_videoStreamIndex = -1;
     m_useHardwareAcceleration = false;
     m_bufferSize = 0;
+    m_colorAssumed = false;
     m_lastError.clear();
     m_shouldCancel = false;
 }

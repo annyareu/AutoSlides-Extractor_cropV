@@ -558,7 +558,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         QStringLiteral("Repeat the current slide every N seconds; 0 = only at slide changes. "
                        "Default: 120."), QStringLiteral("seconds"));
     QCommandLineOption videoAudioOpt(QStringLiteral("video-audio"),
-        QStringLiteral("Audio for --export-video: aac | opus | copy | none. aac and opus re-encode "
+        QStringLiteral("Audio for --export-video: aac | opus | copy | copy-or-aac | none. copy is strict; copy-or-aac allows AAC fallback. aac and opus re-encode "
                        "(opus is about a third of the size for speech; compress = aac). Default: aac."),
         QStringLiteral("mode"));
     QCommandLineOption videoAudioBitrateOpt(QStringLiteral("video-audio-bitrate"),
@@ -906,8 +906,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     if (parser.isSet(videoAudioOpt)) {
         const QString mode = parser.value(videoAudioOpt).trimmed().toLower();
         if (mode != QLatin1String("aac") && mode != QLatin1String("opus") && mode != QLatin1String("compress")
-            && mode != QLatin1String("copy") && mode != QLatin1String("none")) {
-            *errorOut = QStringLiteral("--video-audio must be aac, opus, copy or none");
+            && mode != QLatin1String("copy") && mode != QLatin1String("copy-or-aac") && mode != QLatin1String("none")) {
+            *errorOut = QStringLiteral("--video-audio must be aac, opus, copy, copy-or-aac or none");
             return false;
         }
         m_videoOptions.audioMode = VideoExportOptions::audioModeFromString(mode, m_videoOptions.audioMode);

@@ -213,6 +213,7 @@ public:
      * @return Error message string
      */
     const std::string& getLastError() const { return m_lastError; }
+    bool colorAssumed() const { return m_colorAssumed; }
 
 private:
     /**
@@ -326,6 +327,7 @@ private:
 
     // Error handling
     std::string m_lastError;
+    bool m_colorAssumed = false;
 
     // Memory management
     uint8_t* m_buffer;

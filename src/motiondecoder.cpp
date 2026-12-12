@@ -1,5 +1,6 @@
 // Separate full-decode analysis. Does not change ASE's keyframe extractor.
 #include "hardwaredecoder.h"
+#include "colorconversion.h"
 #include <algorithm>
 #include <cmath>
 
@@ -46,7 +47,9 @@ bool HardwareDecoder::scanMotionFrames(const std::function<bool(const cv::Mat&,q
         // BGR image for each decoded frame.
         m_swsContext=sws_getCachedContext(m_swsContext,frame->width,frame->height,
             AVPixelFormat(frame->format),w,h,AV_PIX_FMT_BGR24,SWS_AREA,nullptr,nullptr,nullptr);
-        if(!m_swsContext){valid=false;return;}
+        const auto color=ASEColor::frame(frame,st->codecpar);
+        if(!ASEColor::toBgr(m_swsContext,color)){valid=false;return;}
+        if(color.guessed) m_colorAssumed=true;
         uint8_t* dst[4]={image.data,nullptr,nullptr,nullptr};
         int stride[4]={int(image.step[0]),0,0,0};
         if(sws_scale(m_swsContext,frame->data,frame->linesize,0,frame->height,dst,stride)!=h){

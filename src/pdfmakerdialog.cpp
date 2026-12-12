@@ -172,8 +172,8 @@ QWidget* PdfMakerDialog::createVideoPage()
         "after a seek; repeats keep them close. Off = one frame per slide change (smallest).");
     videoRow->addStretch();
     m_audioModeComboBox = addCombo(videoRow, "Audio:", nullptr,
-        {{"Copy original", "copy"}, {"Compress (AAC)", "aac"}, {"Compress (Opus)", "opus"}},
-        "Used for folders with an audio source. Copy keeps the original track unchanged. "
+        {{"Copy original (strict)", "copy"}, {"Compress (AAC)", "aac"}, {"Compress (Opus)", "opus"}, {"Copy or AAC fallback", "copy-or-aac"}, {"No audio", "none"}},
+        "Strict Copy keeps the selected original track and fails if it cannot be muxed. Copy or AAC fallback permits 48 kbps mono AAC. "
         "AAC plays everywhere. Opus is about a third of the size for the same speech "
         "quality, but Apple's QuickTime Player and Photos may not play it (VLC, IINA, "
         "browsers, Windows and Android do).");
@@ -923,8 +923,7 @@ void PdfMakerDialog::loadExportSettings()
     o.repeatSeconds = settings.value("repeatSeconds", o.repeatSeconds).toInt();
     o.audioMode = VideoExportOptions::audioModeFromString(
         settings.value("audioMode", VideoExportOptions::audioModeToString(o.audioMode)).toString(), o.audioMode);
-    if (o.audioMode == VideoExportOptions::AudioMode::None ||
-        (o.audioMode == VideoExportOptions::AudioMode::Opus && !VideoExporter::isOpusAvailable()))
+    if (o.audioMode == VideoExportOptions::AudioMode::Opus && !VideoExporter::isOpusAvailable())
         o.audioMode = VideoExportOptions::AudioMode::Copy;
     o.audioBitrateKbps = settings.value("audioBitrateKbps", o.audioBitrateKbps).toInt();
     o.audioChannels = settings.value("audioChannels", o.audioChannels).toInt();

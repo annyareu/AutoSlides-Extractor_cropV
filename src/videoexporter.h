@@ -15,7 +15,7 @@ struct TimelineData;
  * these defaults each time, and the CLI uses them as-is.
  */
 struct VideoExportOptions {
-    enum class AudioMode { None, Copy, Aac, Opus };
+    enum class AudioMode { None, Copy, Aac, Opus, CopyOrAac };
 
     int targetHeight = 1080;    // canvas height; 0 = size of the slides themselves
     int crf = 23;               // x264 constant quality (lower = better/larger)
@@ -33,7 +33,7 @@ struct VideoExportOptions {
 
     static bool isCompressed(AudioMode mode) { return mode == AudioMode::Aac || mode == AudioMode::Opus; }
     static QString audioModeToString(AudioMode mode);
-    /** "none" | "copy" | "aac" | "opus"; "compress" is accepted as "aac". */
+    /** "none" | "copy" | "copy-or-aac" | "aac" | "opus"; "compress" is accepted as "aac". */
     static AudioMode audioModeFromString(const QString& s, AudioMode fallback);
     /** Bitrate choices (kbps) offered for a codec, and the default among them. */
     static QList<int> bitrateChoices(AudioMode mode);

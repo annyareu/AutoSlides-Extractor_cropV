@@ -1,4 +1,7 @@
 #include "videoexporter.h"
+#include "colorconversion.h"
+#include <QCryptographicHash>
+#include <QByteArrayView>
 #include "videoexporttarget.h"
 #include "smartcopyexporter.h"
 #include "timelinemetadata.h"
@@ -37,6 +40,7 @@ QString VideoExportOptions::audioModeToString(AudioMode mode)
     switch (mode) {
     case AudioMode::None:     return QStringLiteral("none");
     case AudioMode::Copy:     return QStringLiteral("copy");
+    case AudioMode::CopyOrAac: return QStringLiteral("copy-or-aac");
     case AudioMode::Aac:      return QStringLiteral("aac");
     case AudioMode::Opus:     return QStringLiteral("opus");
     }
@@ -48,6 +52,7 @@ VideoExportOptions::AudioMode VideoExportOptions::audioModeFromString(const QStr
     const QString v = s.trimmed().toLower();
     if (v == QLatin1String("none"))     return AudioMode::None;
     if (v == QLatin1String("copy"))     return AudioMode::Copy;
+    if (v == QLatin1String("copy-or-aac")) return AudioMode::CopyOrAac;
     if (v == QLatin1String("aac") || v == QLatin1String("compress")) return AudioMode::Aac;
     if (v == QLatin1String("opus"))     return AudioMode::Opus;
     return fallback;
@@ -292,7 +297,8 @@ bool openAudio(const QString& path, AudioInput* in, QString* error)
     }
     in->stream = av_find_best_stream(raw, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
     if (in->stream < 0) {
-        *error = QStringLiteral("No audio track in %1").arg(QFileInfo(path).fileName());
+        if (in->stream==AVERROR_STREAM_NOT_FOUND) return true;
+        *error = QStringLiteral("Cannot select audio in %1").arg(QFileInfo(path).fileName());
         return false;
     }
     in->originSeconds = raw->start_time != AV_NOPTS_VALUE ? double(raw->start_time) / AV_TIME_BASE : 0.0;
@@ -372,7 +378,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
 
     // --- audio source (sets the time origin and the end) -----------------------
-    const bool wantAudio = options.audioMode != VideoExportOptions::AudioMode::None
+    bool wantAudio = options.audioMode != VideoExportOptions::AudioMode::None
                            && !options.audioSourcePath.isEmpty();
     AudioInput audio;
     double origin = timeline.sourcePath.isEmpty() ? 0.0 : timeline.sourceStartTime;
@@ -381,15 +387,16 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         if (!openAudio(options.audioSourcePath, &audio, &err)) {
             return fail(err);
         }
-        origin = audio.originSeconds;
+        if (audio.stream < 0) {
+            if(QFileInfo(options.audioSourcePath).canonicalFilePath()!=QFileInfo(timeline.sourcePath).canonicalFilePath())
+                return fail(QStringLiteral("Selected separate audio source contains no audio"));
+            wantAudio=false;
+            result.warnings<<QStringLiteral("Recorded source has no audio track; exported silent video");
+        } else origin = audio.originSeconds;
     }
 
-    double endTime = -1.0; // source time
-    if (wantAudio && audio.endSeconds > 0.0) {
-        endTime = audio.endSeconds;
-    } else if (timeline.sourceDuration > 0.0) {
-        endTime = timeline.sourceStartTime + timeline.sourceDuration;
-    }
+    double endTime = timeline.sourceDuration>0.0?timeline.sourceStartTime+timeline.sourceDuration:-1.0;
+    if (wantAudio && audio.endSeconds > 0.0) endTime=std::max(endTime,audio.endSeconds);
     const double lastStart = segments.last().start;
     if (endTime <= lastStart) {
         // Unknown length: hold the last slide for a while
@@ -446,10 +453,29 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     venc->time_base = AVRational{1, 1000};
     venc->framerate = AVRational{1, 1};
     venc->max_b_frames = 0;
-    venc->color_range = AVCOL_RANGE_MPEG;
-    venc->color_primaries = AVCOL_PRI_BT709;
-    venc->color_trc = AVCOL_TRC_BT709;
-    venc->colorspace = AVCOL_SPC_BT709;
+    auto color=ASEColor::resolve(AVCOL_SPC_BT709,AVCOL_RANGE_MPEG,AVCOL_PRI_BT709,
+                                 AVCOL_TRC_BT709,AV_PIX_FMT_YUV420P,height);
+    bool sourceColor=false;
+    if(!timeline.sourcePath.isEmpty()) {
+        AVFormatContext* raw=nullptr;
+        if(avformat_open_input(&raw,timeline.sourcePath.toUtf8().constData(),nullptr,nullptr)>=0) {
+            InputPtr source(raw);
+            if(avformat_find_stream_info(source.get(),nullptr)>=0) {
+                const int stream=av_find_best_stream(source.get(),AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
+                if(stream>=0) {
+                    color=ASEColor::parameters(source->streams[stream]->codecpar);
+                    sourceColor=true;
+                }
+            }
+        }
+    }
+    if(!color.supported) return fail(QStringLiteral("Unsupported source color matrix or HDR transfer; no tone mapper configured"));
+    if(!sourceColor || color.guessed)
+        result.warnings<<QStringLiteral("Source color tags unavailable/incomplete; deterministic matrix/range defaults used");
+    venc->color_range = color.range;
+    venc->color_primaries = color.primaries;
+    venc->color_trc = color.transfer;
+    venc->colorspace = color.space;
     if (out.ctx->oformat->flags & AVFMT_GLOBALHEADER) {
         venc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     }
@@ -479,11 +505,16 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     FifoPtr fifo;
     if (wantAudio) {
         const AVStream* inSt = audio.fmt->streams[audio.stream];
-        copyAudio = options.audioMode == VideoExportOptions::AudioMode::Copy
-                    && avformat_query_codec(out.ctx->oformat, inSt->codecpar->codec_id, FF_COMPLIANCE_NORMAL) == 1;
-        if (options.audioMode == VideoExportOptions::AudioMode::Copy && !copyAudio) {
-            result.warnings << QStringLiteral("%1 audio cannot go in MP4; re-encoded as AAC 48 kbps")
-                                   .arg(QString::fromUtf8(avcodec_get_name(inSt->codecpar->codec_id)));
+        const bool copyRequested=options.audioMode==VideoExportOptions::AudioMode::Copy ||
+                                 options.audioMode==VideoExportOptions::AudioMode::CopyOrAac;
+        copyAudio = copyRequested &&
+                    avformat_query_codec(out.ctx->oformat,inSt->codecpar->codec_id,FF_COMPLIANCE_NORMAL)==1;
+        if(copyRequested && !copyAudio) {
+            const QString reason=QStringLiteral("%1 audio cannot be copied to MP4")
+                                    .arg(QString::fromUtf8(avcodec_get_name(inSt->codecpar->codec_id)));
+            if(options.audioMode==VideoExportOptions::AudioMode::Copy)
+                return fail(reason+QStringLiteral("; choose AAC, Opus or copy-or-aac"));
+            result.warnings<<reason+QStringLiteral("; explicit fallback to AAC 48 kbps mono");
         }
 
         ast = avformat_new_stream(out.ctx, nullptr);
@@ -493,7 +524,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             ast->time_base = inSt->time_base;
             result.audioInfo = QStringLiteral("copied (%1)").arg(QString::fromUtf8(avcodec_get_name(inSt->codecpar->codec_id)));
         } else {
-            // Copy that cannot go in MP4 falls back to AAC
+            // Only explicit CopyOrAac may fall back to AAC.
             const bool opus = options.audioMode == VideoExportOptions::AudioMode::Opus;
             const VideoExportOptions::AudioMode codecMode = opus ? VideoExportOptions::AudioMode::Opus
                                                                  : VideoExportOptions::AudioMode::Aac;
@@ -513,7 +544,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                 return fail(QStringLiteral("Cannot open audio decoder: %1").arg(avErr(ret)));
             }
 
-            const int channels = std::clamp(options.audioChannels, 1, 2);
+            const int channels = options.audioMode==VideoExportOptions::AudioMode::CopyOrAac ? 1 : std::clamp(options.audioChannels, 1, 2);
             // Opus runs at 48 kHz and narrows its audio bandwidth to suit the bitrate
             const int rate = opus ? 48000
                                   : nearestAacSampleRate(options.audioSampleRate > 0 ? options.audioSampleRate
@@ -668,9 +699,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
     std::unique_ptr<SwsContext, void (*)(SwsContext*)> swsGuard(sws, sws_freeContext);
     {
-        // BT.709, limited range (what the stream is tagged as)
-        const int* coeffs = sws_getCoefficients(SWS_CS_ITU709);
-        sws_setColorspaceDetails(sws, coeffs, 1, coeffs, 0, 0, 1 << 16, 1 << 16);
+        if(!ASEColor::toYuv(sws,color)) return fail(QStringLiteral("Cannot configure source color conversion"));
     }
 
     FramePtr slideFrame;
@@ -688,6 +717,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             const cv::Mat canvas = letterbox(image, width, height);
             slideFrame.reset(av_frame_alloc());
             slideFrame->format = AV_PIX_FMT_YUV420P;
+            ASEColor::tag(slideFrame.get(),color);
             slideFrame->width = width;
             slideFrame->height = height;
             if ((ret = av_frame_get_buffer(slideFrame.get(), 0)) < 0) {
@@ -695,7 +725,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             }
             const uint8_t* src[1] = {canvas.data};
             const int srcStride[1] = {static_cast<int>(canvas.step)};
-            sws_scale(sws, src, srcStride, 0, height, slideFrame->data, slideFrame->linesize);
+            if(sws_scale(sws,src,srcStride,0,height,slideFrame->data,slideFrame->linesize)!=height)
+                return fail(QStringLiteral("Incomplete still color conversion"));
             slideFrameSegment = seg;
         }
         FramePtr frame(av_frame_clone(slideFrame.get()));
@@ -726,6 +757,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return 0;
     };
 
+    QCryptographicHash originalAudio(QCryptographicHash::Sha256);
+    int copiedAudioPackets=0;
     if (wantAudio) {
         AVFormatContext* in = audio.fmt.get();
         const AVStream* inSt = in->streams[audio.stream];
@@ -845,12 +878,12 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         auto decodeAndEncode = [&](const AVPacket* p) -> int {
             int r = avcodec_send_packet(adec.get(), p);
             if (r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_EOF) {
-                return 0; // skip a corrupt packet
+                return r; // do not silently publish missing audio
             }
             for (;;) {
                 r = avcodec_receive_frame(adec.get(), decoded.get());
                 if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return 0;
-                if (r < 0) return 0;
+                if (r < 0) return r;
                 r = convertAndQueue(decoded.get());
                 av_frame_unref(decoded.get());
                 if (r < 0) return r;
@@ -867,6 +900,9 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             const double outTime = ts != AV_NOPTS_VALUE ? (ts - originInTb) * av_q2d(inTb) : 0.0;
             int r = 0;
             if (copyAudio) {
+                if(pkt->flags&AV_PKT_FLAG_CORRUPT) return fail(QStringLiteral("Corrupt audio packet; strict copy cannot verify original audio"));
+                originalAudio.addData(QByteArrayView(reinterpret_cast<const char*>(pkt->data),pkt->size));
+                ++copiedAudioPackets;
                 if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= originInTb;
                 if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= originInTb;
                 pkt->stream_index = ast->index;
@@ -890,6 +926,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                 }
             }
         }
+        if(ret!=AVERROR_EOF) return fail(QStringLiteral("Audio source read failed: %1").arg(avErr(ret)));
         if (!copyAudio) {
             int r = decodeAndEncode(nullptr);            // drain decoder
             if (r >= 0) r = convertAndQueue(nullptr);   // drain resampler
@@ -938,14 +975,20 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     PacketPtr verifyPacket(av_packet_alloc());
     if (!verifyPacket) return fail(QStringLiteral("Cannot allocate verification packet"));
     int videoCount = 0, audioCount = 0;
+    QCryptographicHash checkedAudio(QCryptographicHash::Sha256);
     while ((ret = av_read_frame(verified.get(), verifyPacket.get())) >= 0) {
         if (verifyPacket->stream_index == vi) ++videoCount;
-        if (verifyPacket->stream_index == ai) ++audioCount;
+        if (verifyPacket->stream_index == ai) {
+            ++audioCount;
+            if(copyAudio)checkedAudio.addData(QByteArrayView(reinterpret_cast<const char*>(verifyPacket->data),verifyPacket->size));
+        }
         av_packet_unref(verifyPacket.get());
         if ((videoCount + audioCount) % 256 == 0 && !report(0.99)) return cancelled();
     }
     if (ret != AVERROR_EOF || videoCount != result.frames || (wantAudio && audioCount == 0))
         return fail(QStringLiteral("Incomplete completed MP4"));
+    if(copyAudio&&(copiedAudioPackets!=audioCount||originalAudio.result()!=checkedAudio.result()))
+        return fail(QStringLiteral("Copied audio packets differ after muxing"));
     verified.reset();
     if (!report(0.99)) return cancelled();
     QString publishError;
