@@ -647,6 +647,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native Smart Copy contract failed" }
           python tests/scenario_contract.py --exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Native scenario contract failed" }
+          python tests/recovery_contract.py --exe $exe
+          if ($LASTEXITCODE -ne 0) { throw "Native recovery contract failed" }
           Copy-Item tools/ASE_check_v5.ps1,tools/START_ASE_check_v5.cmd,docs/scenarios.md -Destination build/package/
 
       - name: Create ZIP archive
