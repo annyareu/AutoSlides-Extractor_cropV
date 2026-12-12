@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QList>
+#include <functional>
 
 #include "postprocessor.h"   // PostProcessingResult, ExclusionEntry
 #include "configmanager.h"   // AppConfig
@@ -37,6 +38,7 @@ public:
         QList<ExclusionEntry> exclusionList; // hashes for the exclusion phase
         bool useApplicationTrash = true;     // app trash vs system trash
         QString baseOutputDir;               // base dir for the application trash
+        std::function<bool()> cancelled;
     };
 
     explicit ProcessingPipeline(QObject *parent = nullptr);

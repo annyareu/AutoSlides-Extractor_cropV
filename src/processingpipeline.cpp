@@ -9,6 +9,8 @@ PostProcessingResult ProcessingPipeline::runPostProcessing(const Request& reques
                                                            const AppConfig& config)
 {
     PostProcessor processor;
+    processor.setCancellation(request.cancelled);
+    processor.setMLFallback(config.mlProviderFallback);
 
     // Forward PostProcessor's signals through this pipeline so callers wire to a
     // stable surface. Connections live only as long as this scope / processor.

@@ -9,6 +9,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTextEdit>
@@ -52,6 +53,16 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
     modelPathLayout->addWidget(m_useDefaultModelButton);
 
     mlLayout->addLayout(modelPathLayout);
+    m_providerCombo=new QComboBox(this);m_providerCombo->addItems({"Auto","CPU","CUDA"});
+#ifdef Q_OS_WIN
+    m_providerCombo->addItem("DirectML");
+#elif defined(Q_OS_MAC)
+    m_providerCombo->addItem("CoreML");
+#endif
+    mlLayout->addWidget(new QLabel("ML execution provider (independent of video decoder)",this));
+    mlLayout->addWidget(m_providerCombo);
+    m_providerFallback=new QCheckBox("Continue on CPU when selected ML provider is unavailable",this);
+    mlLayout->addWidget(m_providerFallback);
 
     QLabel* thresholdsLabel = new QLabel("ML Prediction Thresholds", this);
     thresholdsLabel->setStyleSheet("font-weight: bold; margin-top: 8px;");
@@ -160,6 +171,8 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
 
 void MLClassificationTab::load(const AppConfig& config)
 {
+    m_providerCombo->setCurrentIndex(qMax(0,m_providerCombo->findText(config.mlExecutionProvider,Qt::MatchFixedString)));
+    m_providerFallback->setChecked(config.mlProviderFallback);
     m_deleteMaybeSlidesCheckBox->setChecked(config.mlDeleteMaybeSlides);
     m_autoCropMaybeSlidesCheckBox->setChecked(config.mlAutoCropMaybeSlides);
     m_postCropDedupCheckBox->setChecked(config.mlPostCropDedup);
@@ -182,6 +195,8 @@ void MLClassificationTab::load(const AppConfig& config)
 
 void MLClassificationTab::store(AppConfig& config) const
 {
+    config.mlExecutionProvider=m_providerCombo->currentText();
+    config.mlProviderFallback=m_providerFallback->isChecked();
     config.mlDeleteMaybeSlides = m_deleteMaybeSlidesCheckBox->isChecked();
     config.mlAutoCropMaybeSlides = m_autoCropMaybeSlidesCheckBox->isChecked();
     config.mlPostCropDedup = m_postCropDedupCheckBox->isChecked();

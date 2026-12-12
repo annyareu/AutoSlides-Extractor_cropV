@@ -7,6 +7,8 @@
 #include "videoqueue.h"
 #ifndef AUTOSLIDES_ELECTRON_HELPER
 #include "processingpipeline.h"
+#include "videoexporttarget.h"
+#include "timelinemetadata.h"
 #endif
 #include <cmath>
 #include <QCommandLineParser>
@@ -50,6 +52,11 @@ constexpr int EXIT_CANCELLED_SIGTERM = 143;
 // invoke Qt from the handler. The Qt event loop observes this flag instead.
 static_assert(std::atomic<int>::is_always_lock_free);
 std::atomic<int> g_cancelSignal{0}; // zero, SIGTERM or SIGINT
+bool cancelRequested(){
+    const auto token=qEnvironmentVariable("ASE_CANCEL_FILE");
+    if(!token.isEmpty()&&QFileInfo::exists(token))g_cancelSignal.store(SIGINT);
+    return g_cancelSignal.load()!=0;
+}
 
 bool parseBoolFlag(const QString& value, bool* out)
 {
@@ -285,6 +292,17 @@ void CliRunner::requestCancel()
     }
 }
 
+int CliRunner::cancellationExit(){
+    const int sig=g_cancelSignal.load();
+    const int code=sig==SIGTERM?EXIT_CANCELLED_SIGTERM:EXIT_CANCELLED_SIGINT;
+    if(!m_cancelHandled){
+        if(m_jsonMode)emitEvent("cancelled",QJsonObject{{"signal",sig==SIGTERM?"SIGTERM":"SIGINT"},{"exitCode",code}});
+        else writeStderr("cancelled");
+        m_cancelHandled=true;
+    }
+    return code;
+}
+
 int CliRunner::run(const QStringList& arguments)
 {
     ConfigManager configManager;
@@ -317,7 +335,7 @@ int CliRunner::run(const QStringList& arguments)
     installSignalHandlers();
     QTimer cancelTimer;
     connect(&cancelTimer, &QTimer::timeout, this, [this, &cancelTimer] {
-        if (g_cancelSignal.load() != 0) {
+        if (cancelRequested()) {
             cancelTimer.stop();
             requestCancel();
         }
@@ -410,13 +428,27 @@ int CliRunner::run(const QStringList& arguments)
 
     QString slidesDir;
     int slideCount = 0;
-    int processingRc = runProcessingStage(&slidesDir, &slideCount);
+    int processingRc=EXIT_OK;
+#ifndef AUTOSLIDES_ELECTRON_HELPER
+    if(!m_slidesInput.isEmpty()){
+        TimelineData data;slidesDir=QDir(m_slidesInput).absolutePath();
+        if(!TimelineMetadata::load(slidesDir,data)||QFileInfo(data.sourcePath).canonicalFilePath()!=QFileInfo(m_videoPath).canonicalFilePath()||
+            VideoExporter::slideImagesInOrder(slidesDir).isEmpty()){
+            emitError("bad_input","--slides-dir must contain slides/timeline for the selected source",EXIT_BAD_INPUT);
+            uninstallSignalHandlers();return EXIT_BAD_INPUT;
+        }
+        slideCount=VideoExporter::slideImagesInOrder(slidesDir).size();
+        if(m_jsonMode)emitEvent("slides_loaded",QJsonObject{{"slidesDir",slidesDir},{"count",slideCount}});
+    }else
+#endif
+    processingRc=runProcessingStage(&slidesDir,&slideCount);
     if (processingRc != EXIT_OK) {
         uninstallSignalHandlers();
         return processingRc;
     }
 
 #ifndef AUTOSLIDES_ELECTRON_HELPER
+    if(cancelRequested()){uninstallSignalHandlers();return cancellationExit();}
     if (m_config.enablePostProcessing) {
         int postRc = runPostProcessingStage(slidesDir);
         if (postRc != EXIT_OK) {
@@ -425,6 +457,7 @@ int CliRunner::run(const QStringList& arguments)
         }
     }
 
+    if(cancelRequested()){uninstallSignalHandlers();return cancellationExit();}
     if (m_exportPdf) {
         int pdfRc = runPdfExportStage(slidesDir);
         if (pdfRc != EXIT_OK) {
@@ -433,6 +466,7 @@ int CliRunner::run(const QStringList& arguments)
         }
     }
 
+    if(cancelRequested()){uninstallSignalHandlers();return cancellationExit();}
     if (m_exportVideo) {
         int videoRc = runVideoExportStage(slidesDir);
         if (videoRc != EXIT_OK) {
@@ -492,6 +526,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
                        "folder. Off by default (does not inherit GUI setting). Compatible with "
                        "--compatible."));
 #ifndef AUTOSLIDES_ELECTRON_HELPER // --- desktop-only options (post-processing, export) ---
+    QCommandLineOption slidesInputOpt("slides-dir","Reuse a verified timeline/slides directory instead of extracting again.","dir");
+    QCommandLineOption mlFallbackOpt("ml-provider-fallback","Allow CPU fallback for explicit ML provider: true|false.","bool");
     QCommandLineOption jpegOpt(QStringLiteral("jpeg-quality"),
         QStringLiteral("JPEG quality 1..100."), QStringLiteral("n"));
 
@@ -603,7 +639,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     parser.addOption(chunkOpt);
     parser.addOption(decoderOpt);parser.addOption(decoderFallbackOpt);
 #ifndef AUTOSLIDES_ELECTRON_HELPER
-    parser.addOption(jpegOpt);
+    parser.addOption(jpegOpt);parser.addOption(slidesInputOpt);parser.addOption(mlFallbackOpt);
     parser.addOption(phashRedundantOpt);
     parser.addOption(phashExclusionOpt);
     parser.addOption(phashExclusionHashesOpt);
@@ -802,8 +838,15 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
         }
     }
     if (parser.isSet(mlEpOpt)) {
-        m_config.mlExecutionProvider = parser.value(mlEpOpt);
+        const auto ep=parser.value(mlEpOpt);
+        if(!QStringList({"auto","cpu","cuda","directml","coreml"}).contains(ep.toLower())){*errorOut="Invalid ML execution provider";return false;}
+        m_config.mlExecutionProvider=ep;
     }
+    if(parser.isSet(mlFallbackOpt)&&!parseBoolFlag(parser.value(mlFallbackOpt),&m_config.mlProviderFallback)){
+        *errorOut="Invalid ML fallback boolean";return false;
+    }
+    m_slidesInput=parser.value(slidesInputOpt);
+    if(!m_slidesInput.isEmpty()&&m_config.compatibleMode){*errorOut="--slides-dir not allowed with --compatible";return false;}
     if (parser.isSet(mlNotHighOpt)) {
         float v = parser.value(mlNotHighOpt).toFloat(&ok);
         if (!ok) { *errorOut = QStringLiteral("--ml-not-slide-high must be numeric"); return false; }
@@ -1126,7 +1169,7 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
                     emitEvent(QStringLiteral("video_progress"), obj);
                 }
             }
-            return g_cancelSignal.load() == 0;
+            return !cancelRequested();
         });
 
     for (const QString& w : result.warnings) {
@@ -1201,7 +1244,11 @@ int CliRunner::runPdfExportStage(const QString& slidesDir)
     if (!m_jsonMode) {
         writeStdout(QStringLiteral("[pdf] writing ") + outPath);
     }
-    const int pages = images.isEmpty() ? 0 : PdfExporter::exportToPdf(images, outPath, m_pdfOptions);
+    VideoExportTarget target(outPath);
+    QString actual,publishError;
+    const int pages=images.isEmpty()||!target.isValid()?0:PdfExporter::exportToPdf(images,target.stagedPath(),m_pdfOptions,{},[]{return cancelRequested();});
+    if(cancelRequested())return cancellationExit();
+    if(pages>0&&!target.publish(actual,publishError)){emitError("pdf_export",publishError,EXIT_PDF_EXPORT_FAILED);return EXIT_PDF_EXPORT_FAILED;}
     if (pages <= 0) {
         const QString msg = images.isEmpty()
             ? QStringLiteral("PDF export failed: no slide images left in ") + slidesDir
@@ -1214,16 +1261,16 @@ int CliRunner::runPdfExportStage(const QString& slidesDir)
         return EXIT_PDF_EXPORT_FAILED;
     }
 
-    const qint64 bytes = QFileInfo(outPath).size();
+    const qint64 bytes = QFileInfo(actual).size();
     if (m_jsonMode) {
         QJsonObject obj;
-        obj.insert(QStringLiteral("path"), outPath);
+        obj.insert(QStringLiteral("path"), actual);
         obj.insert(QStringLiteral("bytes"), bytes);
         obj.insert(QStringLiteral("pages"), pages);
         emitEvent(QStringLiteral("pdf_exported"), obj);
     } else {
         writeStdout(QString(QStringLiteral("[pdf] %1 (%2 pages, %3 MB)"))
-                        .arg(outPath).arg(pages).arg(bytes / 1048576.0, 0, 'f', 1));
+                        .arg(actual).arg(pages).arg(bytes / 1048576.0, 0, 'f', 1));
     }
     return EXIT_OK;
 }
@@ -1256,8 +1303,10 @@ int CliRunner::runPostProcessingStage(const QString& slidesDir)
     request.exclusionList = m_exclusionList;
     request.useApplicationTrash = true;
     request.baseOutputDir = m_outputDir;
+    request.cancelled=[](){return cancelRequested();};
 
     PostProcessingResult result = pipeline.runPostProcessing(request, m_config);
+    if(cancelRequested())return cancellationExit();
 
     if (m_jsonMode) {
         QJsonObject obj;
@@ -1273,7 +1322,7 @@ int CliRunner::runPostProcessingStage(const QString& slidesDir)
     }
 
     // Surface ML-only failures via the previously-unused exit code.
-    if (m_postProcessingFailed && m_mlClassify && !m_phashRedundant && !m_phashExclusion) {
+    if (m_postProcessingFailed) {
         return EXIT_POSTPROCESSING_FAILED;
     }
     return EXIT_OK;

@@ -143,6 +143,7 @@ AppConfig ConfigManager::loadConfig()
     config.mlPostCropDedup = m_settings->value(KEY_ML_POST_CROP_DEDUP, config.mlPostCropDedup).toBool();
     config.mlModelPath = m_settings->value(KEY_ML_MODEL_PATH, config.mlModelPath).toString();
     config.mlExecutionProvider = m_settings->value(KEY_ML_EXECUTION_PROVIDER, config.mlExecutionProvider).toString();
+    config.mlProviderFallback=m_settings->value("mlProviderFallback",true).toBool();
     config.mlNotSlideHighThreshold = m_settings->value(KEY_ML_NOT_SLIDE_HIGH_THRESHOLD, config.mlNotSlideHighThreshold).toFloat();
     config.mlNotSlideLowThreshold = m_settings->value(KEY_ML_NOT_SLIDE_LOW_THRESHOLD, config.mlNotSlideLowThreshold).toFloat();
     config.mlMaybeSlideHighThreshold = m_settings->value(KEY_ML_MAYBE_SLIDE_HIGH_THRESHOLD, config.mlMaybeSlideHighThreshold).toFloat();
@@ -194,6 +195,7 @@ bool ConfigManager::saveConfig(const AppConfig& config)
     m_settings->setValue(KEY_ML_POST_CROP_DEDUP, config.mlPostCropDedup);
     m_settings->setValue(KEY_ML_MODEL_PATH, config.mlModelPath);
     m_settings->setValue(KEY_ML_EXECUTION_PROVIDER, config.mlExecutionProvider);
+    m_settings->setValue("mlProviderFallback",config.mlProviderFallback);
     m_settings->setValue(KEY_ML_NOT_SLIDE_HIGH_THRESHOLD, config.mlNotSlideHighThreshold);
     m_settings->setValue(KEY_ML_NOT_SLIDE_LOW_THRESHOLD, config.mlNotSlideLowThreshold);
     m_settings->setValue(KEY_ML_MAYBE_SLIDE_HIGH_THRESHOLD, config.mlMaybeSlideHighThreshold);

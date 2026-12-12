@@ -41,7 +41,8 @@ public:
     static int exportToPdf(const QStringList& imagePaths,
                            const QString& outputPath,
                            const PdfExportOptions& options,
-                           const std::function<void()>& onImageProcessed = {});
+                           const std::function<void()>& onImageProcessed = {},
+                           const std::function<bool()>& cancelled = {});
 };
 
 #endif // PDFEXPORTER_H

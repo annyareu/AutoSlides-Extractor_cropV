@@ -86,6 +86,7 @@ struct AppConfig {
     bool mlPostCropDedup;
     QString mlModelPath;
     QString mlExecutionProvider;
+    bool mlProviderFallback=true;
 
     // 2-stage classification thresholds for not_slide
     float mlNotSlideHighThreshold;   // High confidence: delete if >= this (default: 0.9)

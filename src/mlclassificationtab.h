@@ -4,6 +4,7 @@
 #include <QWidget>
 
 class QCheckBox;
+class QComboBox;
 class QLineEdit;
 class QPushButton;
 class QTextEdit;
@@ -37,6 +38,8 @@ private slots:
     void updateMaybeSlideOptionEnabled();
 
 private:
+    QComboBox* m_providerCombo=nullptr;
+    QCheckBox* m_providerFallback=nullptr;
     QCheckBox* m_deleteMaybeSlidesCheckBox = nullptr;
     QCheckBox* m_autoCropMaybeSlidesCheckBox = nullptr;
     QCheckBox* m_postCropDedupCheckBox = nullptr;

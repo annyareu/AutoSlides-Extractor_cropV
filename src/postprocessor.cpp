@@ -115,7 +115,8 @@ PostProcessingResult PostProcessor::processDirectory(const QString& imageDir,
     QStringList autoCroppedKept;
 
     // ML classification if enabled
-    if (enableMLClassification && MLClassifier::isAvailable()) {
+    if(enableMLClassification&&!MLClassifier::isAvailable())emit mlClassificationFailed("ONNX Runtime is not included in this build");
+    if (enableMLClassification && MLClassifier::isAvailable()&&!cancelled()) {
         QStringList mlRemoved = classifyAndRemove(imageHashes, mlModelPath,
                                                   mlNotSlideHighThreshold,
                                                   mlNotSlideLowThreshold,
@@ -164,6 +165,7 @@ QMap<QString, std::vector<uint8_t>> PostProcessor::calculateHashes(const QString
     int current = 0;
 
     for (const QString& filePath : imageFiles) {
+        if(cancelled())break;
         std::vector<uint8_t> hash;
         if (regions.active()) {
             try {
@@ -214,6 +216,7 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
 
     // Compare each image with subsequent images
     for (int i = 0; i < processedFiles.size(); i++) {
+        if(cancelled())break;
         const QString& file1 = processedFiles[i];
 
         // Skip if already moved to trash
@@ -224,6 +227,7 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
         const std::vector<uint8_t>& hash1 = imageHashes[file1];
 
         for (int j = i + 1; j < processedFiles.size(); j++) {
+            if(cancelled())break;
             const QString& file2 = processedFiles[j];
 
             // Skip if already moved to trash
@@ -286,11 +290,13 @@ QStringList PostProcessor::removeExcluded(const QMap<QString, std::vector<uint8_
     QStringList movedFiles;
 
     for (auto it = imageHashes.constBegin(); it != imageHashes.constEnd(); ++it) {
+        if(cancelled())break;
         const QString& filePath = it.key();
         const std::vector<uint8_t>& imageHash = it.value();
 
         // Compare with each entry in exclusion list
         for (const ExclusionEntry& entry : exclusionList) {
+            if(cancelled())break;
             if (entry.hashBytes.empty()) {
                 continue;
             }
@@ -357,41 +363,36 @@ QStringList PostProcessor::classifyAndRemove(const QMap<QString, std::vector<uin
     // Convert execution provider string to enum
     MLClassifier::ExecutionProvider provider = MLClassifier::stringToExecutionProvider(mlExecutionProvider);
 
-    // Initialize ML classifier
-    MLClassifier classifier(mlModelPath, provider);
-
-    if (!classifier.isInitialized()) {
-        QString errorMsg = classifier.getErrorMessage();
-        qWarning() << "PostProcessor: Failed to initialize ML classifier:" << errorMsg;
-        emit mlClassificationFailed(errorMsg);
-        return movedFiles;
+    const QStringList imagePaths=imageHashes.keys();
+    if(imagePaths.isEmpty()){emit mlClassificationFailed("No images to classify");return movedFiles;}
+    const bool allowFallback=provider==MLClassifier::ExecutionProvider::Auto||m_mlFallback;
+    auto classifier=std::make_unique<MLClassifier>(mlModelPath,provider);
+    auto actual=classifier->getActiveExecutionProvider();
+    const auto normalize=[](QString s){return s.remove(' ').toLower();};
+    if(provider!=MLClassifier::ExecutionProvider::Auto&&!allowFallback&&normalize(actual)!=normalize(mlExecutionProvider)){
+        emit mlClassificationFailed("Requested ML execution provider unavailable; CPU fallback disabled");return movedFiles;
     }
-
-    QString activeProvider = classifier.getActiveExecutionProvider();
-    qInfo() << "PostProcessor: ML classification using" << activeProvider;
-
-    // Emit signal with execution provider info
-    emit mlClassificationStarted(activeProvider);
-
-    // Get list of remaining images (after pHash post-processing)
-    QStringList imagePaths = imageHashes.keys();
-
-    if (imagePaths.isEmpty()) {
-        return movedFiles;
+    const auto firstImage=analysisSourcePath(imagePaths.first(),regions);
+    ClassificationResult first;
+    if(classifier->isInitialized())first=classifier->classifySingle(firstImage,regions);
+    else {first.error=true;first.errorMessage=classifier->getErrorMessage();}
+    if(first.error&&allowFallback&&provider!=MLClassifier::ExecutionProvider::CPU&&normalize(actual)!="cpu"){
+        qWarning()<<"ML first inference failed; one CPU retry:"<<first.errorMessage;
+        classifier=std::make_unique<MLClassifier>(mlModelPath,MLClassifier::ExecutionProvider::CPU);
+        first=classifier->classifySingle(firstImage,regions);actual=classifier->getActiveExecutionProvider();
     }
-
-    // Classify all images
-    QVector<ClassificationResult> results;
-    if (!regions.active()) {
-        results = classifier.classifyBatch(imagePaths);
-    } else {
-        results.reserve(imagePaths.size());
-        for (const QString& live : imagePaths) {
-            ClassificationResult result = classifier.classifySingle(analysisSourcePath(live, regions), regions);
-            result.imagePath = live; // move only the live file, never its original backup
-            results.append(result);
-        }
+    if(first.error){emit mlClassificationFailed(first.errorMessage);return movedFiles;}
+    emit mlClassificationStarted(actual); // first real inference already succeeded
+    QVector<ClassificationResult> results;results.reserve(imagePaths.size());
+    first.imagePath=imagePaths.first();results.append(first);
+    for(qsizetype i=1;i<imagePaths.size();++i){
+        if(cancelled())return movedFiles;
+        auto r=classifier->classifySingle(analysisSourcePath(imagePaths.at(i),regions),regions);
+        r.imagePath=imagePaths.at(i);
+        if(r.error){emit mlClassificationFailed(r.errorMessage);return movedFiles;} // no ML changes made yet
+        results.append(r);emit progressUpdated(int(i+1),int(imagePaths.size()));
     }
+    if(cancelled())return movedFiles;
 
     // Lazy detector: only built if we actually try auto-crop on a may_be_slide.
     std::unique_ptr<AutoCropDetector> autoCropDetector;
@@ -402,6 +403,7 @@ QStringList PostProcessor::classifyAndRemove(const QMap<QString, std::vector<uin
 
     // Process results and remove unwanted images
     for (const ClassificationResult& result : results) {
+        if(cancelled())break;
         if (result.error) {
             qWarning() << "PostProcessor: Classification error for" << result.imagePath
                       << ":" << result.errorMessage;
@@ -552,6 +554,7 @@ QStringList PostProcessor::removePostCropDuplicates(const QString& imageDir,
     }
 
     for (const QString& candPath : candidates) {
+        if(cancelled())break;
         // Must rehash: live pixels were rewritten by applyCrop.
         std::vector<uint8_t> candHash = PHashCalculator::calculatePHash(candPath);
         if (candHash.empty()) {

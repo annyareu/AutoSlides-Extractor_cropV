@@ -29,11 +29,13 @@ void coverCropIfWider(QImage& img, double targetAspect)
 int PdfExporter::exportToPdf(const QStringList& imagePaths,
                              const QString& outputPath,
                              const PdfExportOptions& options,
-                             const std::function<void()>& onImageProcessed)
+                             const std::function<void()>& onImageProcessed,
+                             const std::function<bool()>& cancelled)
 {
     // Locate the first loadable image to size the document.
     QImage firstImage;
     for (const QString& path : imagePaths) {
+        if(cancelled&&cancelled())return 0;
         firstImage = QImage(path);
         if (!firstImage.isNull()) break;
     }
@@ -64,6 +66,7 @@ int PdfExporter::exportToPdf(const QStringList& imagePaths,
     int pages = 0;
 
     for (const QString& imagePath : imagePaths) {
+        if(cancelled&&cancelled()){painter.end();return 0;}
         QImage image(imagePath);
         if (image.isNull()) {
             qWarning() << "PdfExporter: Failed to load image:" << imagePath;

@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <QMap>
 #include <vector>
+#include <functional>
 #include "phashcalculator.h"
 #include "analysisregions.h"
 #include "configmanager.h"  // AutoCropConfig
@@ -69,6 +70,8 @@ class PostProcessor : public QObject
 
 public:
     explicit PostProcessor(QObject *parent = nullptr);
+    void setCancellation(const std::function<bool()>& callback){m_cancelled=callback;}
+    void setMLFallback(bool allowed){m_mlFallback=allowed;}
 
     /**
      * @brief Process a directory of images
@@ -258,6 +261,9 @@ private:
                                          bool useApplicationTrash,
                                          const QString& baseOutputDir);
 
+    std::function<bool()> m_cancelled;
+    bool m_mlFallback=true;
+    bool cancelled()const{return m_cancelled&&m_cancelled();}
     QStringList m_movedToTrash;
     int m_totalProcessed;
 };

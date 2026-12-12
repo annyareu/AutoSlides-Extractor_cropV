@@ -51,6 +51,8 @@ private:
     AppConfig m_config;
     QString m_videoPath;
     QString m_outputDir;
+    QString m_slidesInput;
+    int cancellationExit();
     AnalysisRegions m_analysisRegions;
 
     bool m_phashRedundant = false;
