@@ -9,5 +9,8 @@ int main(){
     {ASEDecode::Coverage c(0);c.expect(0);c.observe(0);c.expect(10);c.finish(12,true);check(c.incomplete()&&c.issues()[0].start==10&&c.issues()[0].end==12,"missing tail");}
     {ASEDecode::Coverage c(5);c.expect(5);c.observe(5);c.expect(7);c.observe(7);c.finish(15,false);check(c.incomplete()&&c.issues()[0].start==7&&c.issues()[0].end==15,"fatal demux preserves clock");}
     {ASEDecode::Coverage c(0);c.expect(0);c.expect(2);c.observe(0);c.observe(2);c.finish(4,true);check(c.issues().empty(),"buffered output");}
-    std::cout<<"decode coverage: 6 tests passed\n";
+    {uint8_t ok[]={0,0,0,2,0x65,0x99,0,0,0,1,0x06};check(ASEDecode::validLengthPrefixedNals(ok,sizeof(ok),4),"valid AVC framing");ok[0]=0x7f;check(!ASEDecode::validLengthPrefixedNals(ok,sizeof(ok),4),"oversized NAL even without KEY flag");}
+    {uint8_t bad[]={0,0,0,0};check(!ASEDecode::validLengthPrefixedNals(bad,sizeof(bad),4),"empty NAL");check(!ASEDecode::validLengthPrefixedNals(bad,3,4),"truncated prefix");}
+    {ASEDecode::Coverage c(0);c.expect(4);c.observe(4);c.fault(6,"malformed non-key packet");c.expect(7);c.observe(7);c.finish(12,true);check(c.issues().size()==1&&c.issues()[0].start==6&&c.issues()[0].end==7&&c.issues()[0].recovered,"recover after missing key flag");}
+    std::cout<<"decode coverage and packet framing: 9 tests passed\n";
 }

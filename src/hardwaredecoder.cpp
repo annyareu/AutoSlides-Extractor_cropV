@@ -609,6 +609,12 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
     int chunkStartOffset = 0;
     double lastTimestamp=m_videoInfo.startTime;
     ASEDecode::Coverage coverage(lastTimestamp);
+    unsigned nalLengthBytes=0;
+    const auto* par=stream->codecpar;
+    if(par->extradata&&par->extradata_size>=5&&par->extradata[0]==1&&par->codec_id==AV_CODEC_ID_H264)
+        nalLengthBytes=(par->extradata[4]&3)+1;
+    else if(par->extradata&&par->extradata_size>=23&&par->extradata[0]==1&&par->codec_id==AV_CODEC_ID_HEVC)
+        nalLengthBytes=(par->extradata[21]&3)+1;
     bool eof=false;
     int failures=0;
 
@@ -658,6 +664,20 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
             }
             eof=ret==AVERROR_EOF;
             break; // distinguish read failure from normal EOF
+        }
+        // Validate packet framing before the demuxer's KEY flag: corrupt IDR
+        // NALs may be returned with that flag cleared. This reads headers only
+        // and does not change the keyframe sampling strategy for clean media.
+        if(m_packet->stream_index==m_videoStreamIndex&&
+           ((m_packet->flags&AV_PKT_FLAG_CORRUPT)||(nalLengthBytes&&
+             (m_packet->size<=0||!ASEDecode::validLengthPrefixedNals(m_packet->data,
+                 static_cast<std::size_t>(m_packet->size),nalLengthBytes))))){
+            const int64_t pts=m_packet->pts!=AV_NOPTS_VALUE?m_packet->pts:m_packet->dts;
+            const double t=pts==AV_NOPTS_VALUE?std::numeric_limits<double>::quiet_NaN():pts*av_q2d(stream->time_base);
+            coverage.fault(t,"Corrupt video packet or invalid length-prefixed NAL framing");
+            av_packet_unref(m_packet);
+            if(++failures>=8)break;
+            continue;
         }
         if (m_packet->stream_index == m_videoStreamIndex && (m_packet->flags & AV_PKT_FLAG_KEY)) {
             // Apply sampling strategy

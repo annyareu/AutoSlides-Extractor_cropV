@@ -1,5 +1,7 @@
 #pragma once
 #include <utility>
+#include <cstddef>
+#include <cstdint>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -7,6 +9,20 @@
 #include <vector>
 
 namespace ASEDecode {
+// MP4/MOV AVCC/HVCC packet framing must be checked before KEY filtering:
+// a malformed IDR can lose its KEY flag in the demuxer's parser.
+inline bool validLengthPrefixedNals(const uint8_t* data,std::size_t size,unsigned lengthBytes) {
+    if(!data||size==0||lengthBytes<1||lengthBytes>4)return false;
+    std::size_t offset=0;
+    while(offset<size){
+        if(size-offset<lengthBytes)return false;
+        uint32_t length=0;
+        for(unsigned i=0;i<lengthBytes;++i)length=(length<<8)|data[offset++];
+        if(!length||length>size-offset)return false;
+        offset+=length;
+    }
+    return true;
+}
 struct Issue { double start=0, end=0; std::string reason; bool recovered=false; };
 // Selected packet timestamps are an independent expectation: a decoder can
 // return success yet discard a frame. Only a later valid frame closes a hole.
