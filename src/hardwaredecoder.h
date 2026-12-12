@@ -2,6 +2,7 @@
 #define HARDWAREDECODER_H
 
 #include <string>
+#include "decodecoverage.h"
 #include <vector>
 #include <memory>
 #include <functional>
@@ -214,6 +215,8 @@ public:
      */
     const std::string& getLastError() const { return m_lastError; }
     bool colorAssumed() const { return m_colorAssumed; }
+    const std::vector<ASEDecode::Issue>& decodeIssues() const { return m_decodeIssues; }
+    bool decodeIncomplete() const { return m_decodeIncomplete; }
 
 private:
     /**
@@ -328,6 +331,8 @@ private:
     // Error handling
     std::string m_lastError;
     bool m_colorAssumed = false;
+    std::vector<ASEDecode::Issue> m_decodeIssues;
+    bool m_decodeIncomplete=false;
 
     // Memory management
     uint8_t* m_buffer;

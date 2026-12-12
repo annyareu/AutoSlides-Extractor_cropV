@@ -444,7 +444,7 @@ void MainWindow::setupVideoInputSection()
         if (!video) { QMessageBox::information(this, "Motion Review", "Select a video first."); return; }
         AnalysisRegions regions = video->analysisRegions;
         QString target=MotionMap::sidecar(video->filePath);
-        if (video->status == ProcessingStatus::Completed && !video->outputDirectory.isEmpty() &&
+        if (isCompletedStatus(video->status) && !video->outputDirectory.isEmpty() &&
             QDir(video->outputDirectory).exists()) {
             if (!AnalysisRegions::load(video->outputDirectory, regions)) {
                 QMessageBox::warning(this, "Motion Review", "Invalid analysis-regions.json."); return;
@@ -863,7 +863,7 @@ void MainWindow::onSetAnalysisAreaClicked()
     if (m_processingThread->isRunning()) return;
     const int row = m_queueTable->currentRow();
     auto* video = m_videoQueue->getVideo(row);
-    if (!video || video->status == ProcessingStatus::Completed) return;
+    if (!video || isCompletedStatus(video->status)) return;
     AnalysisRegions areas = video->analysisRegions;
     if (!editAnalysisRegions(this, video->filePath, areas)) return;
     video->analysisRegions = areas;
@@ -967,6 +967,7 @@ void MainWindow::onVideoProcessingCompleted(int videoIndex, int slidesExtracted)
         m_statusText->append(QString("Completed: %1 (%2 slides extracted)")
                            .arg(video->fileName).arg(slidesExtracted));
 
+        if(!video->decodeReport.isEmpty())m_statusText->append("Decode warnings: "+video->decodeReport);
         // Perform post-processing if enabled
         if (m_config.enablePostProcessing) {
             performPostProcessing(videoIndex);
@@ -1081,7 +1082,7 @@ void MainWindow::updateControlButtons()
     m_enableMLClassificationCheckBox->setEnabled(!isProcessing && m_config.enablePostProcessing);
 #endif
     const auto* selected = m_videoQueue->getVideo(currentRow);
-    m_analysisAreaButton->setEnabled(!isProcessing && selected && selected->status != ProcessingStatus::Completed);
+    m_analysisAreaButton->setEnabled(!isProcessing && selected && !isCompletedStatus(selected->status));
     m_analysisAreaLabel->setText(!selected ? "Select a video" :
         selected->analysisRegions.active()
             ? QString("%1 include / %2 exclude").arg(selected->analysisRegions.includes.size())
@@ -1104,7 +1105,7 @@ void MainWindow::updateQueueTable()
 void MainWindow::populateQueueRow(int row, const VideoQueueItem& video)
 {
     const bool ppEnabled = m_config.enablePostProcessing;
-    const bool completed = (video.status == ProcessingStatus::Completed);
+    const bool completed = (isCompletedStatus(video.status));
 
     // Post-processing counts only make sense once PP ran to completion.
     auto ppCount = [&](int value) -> QString {
@@ -1143,6 +1144,8 @@ QColor MainWindow::rowColorForStatus(ProcessingStatus status) const
             return darkTheme ? QColor(80, 80, 20) : QColor(255, 255, 200);  // yellow tint
         case ProcessingStatus::Completed:
             return darkTheme ? QColor(20, 80, 20) : QColor(200, 255, 200);  // green tint
+        case ProcessingStatus::CompletedWithWarnings:
+            return darkTheme ? QColor(80, 80, 20) : QColor(255, 255, 200);
         case ProcessingStatus::Error:
             return darkTheme ? QColor(80, 20, 20) : QColor(255, 200, 200);  // red tint
     }

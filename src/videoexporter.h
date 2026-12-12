@@ -76,6 +76,7 @@ public:
     struct Segment {
         double start = 0.0;     // seconds in source media time
         QString file;           // basename inside the slides folder
+        bool decodeGap=false;
     };
 
     /** @return false if fraction progress callback asks to cancel. */

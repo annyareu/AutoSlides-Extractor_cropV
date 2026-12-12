@@ -12,8 +12,11 @@ enum class ProcessingStatus {
     Queued,
     Processing,
     Completed,
+    CompletedWithWarnings,
     Error
 };
+
+inline bool isCompletedStatus(ProcessingStatus status) { return status==ProcessingStatus::Completed||status==ProcessingStatus::CompletedWithWarnings; }
 
 struct VideoQueueItem {
     QString filePath;
@@ -24,6 +27,7 @@ struct VideoQueueItem {
     QDateTime endTime;
     int extractedSlides;
     QString errorMessage;
+    QString decodeReport;
     double processingTimeSeconds;
 
     // Post-processing statistics

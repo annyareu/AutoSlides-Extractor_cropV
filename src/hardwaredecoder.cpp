@@ -564,7 +564,12 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
     m_samplingStrategy = analyzeIFrameDistribution();
 
     // Seek to beginning
-    av_seek_frame(m_formatContext, m_videoStreamIndex, 0, AVSEEK_FLAG_BACKWARD);
+    m_decodeIssues.clear(); m_decodeIncomplete=false;
+    const auto* stream=m_formatContext->streams[m_videoStreamIndex];
+    const int64_t seek=stream->start_time==AV_NOPTS_VALUE?0:stream->start_time;
+    if(av_seek_frame(m_formatContext,m_videoStreamIndex,seek,AVSEEK_FLAG_BACKWARD)<0) {
+        m_lastError="Cannot seek to start of video";return -1;
+    }
     avcodec_flush_buffers(m_codecContext);
 
     int totalFrameCount = 0;
@@ -572,21 +577,20 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
     std::vector<cv::Mat> currentChunk;
     std::vector<double> currentTimestamps;
     int chunkStartOffset = 0;
-    double lastTimestamp = 0.0;
+    double lastTimestamp=m_videoInfo.startTime;
+    ASEDecode::Coverage coverage(lastTimestamp);
+    bool eof=false;
+    int failures=0;
 
     auto onFrame = [&](AVFrame* frame) {
+        const int64_t pts=frame->best_effort_timestamp!=AV_NOPTS_VALUE?frame->best_effort_timestamp:frame->pts;
+        const double timestamp=pts==AV_NOPTS_VALUE?std::numeric_limits<double>::quiet_NaN():pts*av_q2d(stream->time_base);
         cv::Mat mat;
-        if (!convertFrameToMat(frame, mat)) {
-            return;
+        if((frame->flags&AV_FRAME_FLAG_CORRUPT)||frame->decode_error_flags||!convertFrameToMat(frame,mat)) {
+            coverage.fault(timestamp,"Corrupt frame or pixel conversion failed");return;
         }
-
-        // Use the decoded frame's own timestamp: with decoder delay the packet
-        // just sent is not the frame that came out.
-        double timestamp = frameTimestampSeconds(frame);
-        if (timestamp < 0.0) {
-            timestamp = lastTimestamp;
-        }
-        lastTimestamp = timestamp;
+        if(!coverage.observe(timestamp))return;
+        lastTimestamp=timestamp;failures=0;
 
         // A full chunk is only handed over once another frame exists, so the
         // final chunk is always the one flagged isLastChunk (even when the
@@ -603,7 +607,7 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
         totalFrameCount++;
 
         if (progressCallback && m_videoInfo.duration > 0) {
-            double progress = std::min(100.0, (timestamp / m_videoInfo.duration) * 100.0);
+            double progress = std::clamp(((timestamp-m_videoInfo.startTime) / m_videoInfo.duration) * 100.0,0.0,99.9);
             progressCallback(timestamp, m_videoInfo.duration, progress);
         }
     };
@@ -622,7 +626,8 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
                 m_lastError = "Operation cancelled by user";
                 return -1;
             }
-            break; // EOF or error
+            eof=ret==AVERROR_EOF;
+            break; // distinguish read failure from normal EOF
         }
         if (m_packet->stream_index == m_videoStreamIndex && (m_packet->flags & AV_PKT_FLAG_KEY)) {
             // Apply sampling strategy
@@ -632,8 +637,15 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
                 skipNext = !skipNext;
             }
 
-            if (shouldDecode) {
-                sendPacketAndDrain(m_packet, onFrame);
+            if (shouldDecode||coverage.active()) {
+                const auto pts=m_packet->pts;
+                const double t=pts==AV_NOPTS_VALUE?std::numeric_limits<double>::quiet_NaN():pts*av_q2d(stream->time_base);
+                coverage.expect(t);
+                if((m_packet->flags&AV_PKT_FLAG_CORRUPT)||!sendPacketAndDrain(m_packet,onFrame)){
+                    coverage.losePending("Failed to decode selected keyframe");
+                    avcodec_flush_buffers(m_codecContext);
+                    if(++failures>=8){av_packet_unref(m_packet);break;}
+                }
             }
         }
         av_packet_unref(m_packet);
@@ -641,7 +653,9 @@ int HardwareDecoder::extractFramesInChunks(const ChunkReadyCallback& chunkCallba
 
     // Flush frames still buffered inside the decoder (otherwise the last
     // keyframes of the video are silently lost).
-    sendPacketAndDrain(nullptr, onFrame);
+    if(!sendPacketAndDrain(nullptr,onFrame))coverage.losePending("Decoder drain failed");
+    coverage.finish(std::max(lastTimestamp,m_videoInfo.startTime+m_videoInfo.duration),eof);
+    m_decodeIssues=coverage.issues();m_decodeIncomplete=coverage.incomplete();
 
     if (m_shouldCancel) {
         m_lastError = "Operation cancelled by user";

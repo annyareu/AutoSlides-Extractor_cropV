@@ -136,9 +136,10 @@ def helper_failures(exe, video, root):
         output = root / ("blocked " + obstacle)
         slides = output / f"slides_{TITLE}"
         (slides / obstacle).mkdir(parents=True)
-        failure(command(exe, video, output, timeline=True, chunk=1), 4, "processing_failed")
-        if obstacle != "timeline.json":
-            check((slides / FILENAMES[0]).is_file(), slides)
+        events, err = run(command(exe, video, output, timeline=True, chunk=1), 0)
+        check(not err, err)
+        actual = Path(events[-1]["slidesDir"])
+        check(actual != slides and (slides / obstacle).is_dir() and len(list(actual.glob("*.png"))) == 3, events)
 
     # A faststart MP4 with its index and stream metadata but no samples:
     # analysis opens successfully, extraction yields zero, consumer must wake.

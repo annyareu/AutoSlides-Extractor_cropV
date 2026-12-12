@@ -82,7 +82,7 @@ void VideoQueue::updateStatus(int index, ProcessingStatus status)
     // Update timestamps
     if (status == ProcessingStatus::Processing && video.startTime.isNull()) {
         video.startTime = QDateTime::currentDateTime();
-    } else if (status == ProcessingStatus::Completed || status == ProcessingStatus::Error) {
+    } else if (isCompletedStatus(status) || status == ProcessingStatus::Error) {
         video.endTime = QDateTime::currentDateTime();
         if (!video.startTime.isNull()) {
             video.processingTimeSeconds = video.startTime.msecsTo(video.endTime) / 1000.0;
@@ -129,7 +129,7 @@ void VideoQueue::clearCompleted()
 {
     auto it = std::remove_if(m_videos.begin(), m_videos.end(),
         [](const VideoQueueItem& video) {
-            return video.status == ProcessingStatus::Completed ||
+            return isCompletedStatus(video.status) ||
                    video.status == ProcessingStatus::Error;
         });
 
@@ -191,6 +191,8 @@ QString VideoQueue::getStatusString(ProcessingStatus status)
             return "Processing";
         case ProcessingStatus::Completed:
             return "Completed";
+        case ProcessingStatus::CompletedWithWarnings:
+            return "Completed with warnings";
         case ProcessingStatus::Error:
             return "Error";
         default:

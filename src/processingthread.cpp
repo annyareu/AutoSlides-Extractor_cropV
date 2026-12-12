@@ -1,4 +1,7 @@
 #include "processingthread.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include "imageiohelper.h"
 #include "timelinemetadata.h"
 #include <QDir>
@@ -209,6 +212,7 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
 {
     m_currentVideoIndex = videoIndex;
     m_currentError.clear();
+    m_decodeReport=QJsonObject();
 
     emit videoProcessingStarted(videoIndex);
 
@@ -305,6 +309,14 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         producer.join();
         consumer.join();
 
+        if(!m_decodeReport.isEmpty()) {
+            QSaveFile report(QDir(outputDir).filePath("decode-issues.json"));
+            const QByteArray bytes=QJsonDocument(m_decodeReport).toJson();
+            if(!report.open(QIODevice::WriteOnly)||report.write(bytes)!=bytes.size()||!report.commit())
+                throw std::runtime_error("Failed to save decode issues report");
+            video->decodeReport=QDir(outputDir).filePath("decode-issues.json");
+        }
+
         // Check for errors during processing
         {
             QMutexLocker locker(&m_mutex);
@@ -320,7 +332,7 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         int slidesSaved = static_cast<int>(m_processingState.savedSlideIndices.size());
         double totalTime = totalTimer.elapsed() / 1000.0;
         m_videoQueue->updateStatistics(videoIndex, slidesSaved, totalTime);
-        m_videoQueue->updateStatus(videoIndex, ProcessingStatus::Completed);
+        m_videoQueue->updateStatus(videoIndex,m_decodeReport.isEmpty()?ProcessingStatus::Completed:ProcessingStatus::CompletedWithWarnings);
 
         emit videoProcessingCompleted(videoIndex, slidesSaved);
         return true;
@@ -513,11 +525,23 @@ void ProcessingThread::producerThread(const std::string& videoPath, int chunkSiz
             2.0  // Use 2 seconds as the ideal target interval
         );
 
+        if(!decoder.decodeIssues().empty()) {
+            QJsonArray issues;
+            for(const auto& issue:decoder.decodeIssues())issues.append(QJsonObject{
+                {"start",issue.start},{"end",issue.end},{"reason",QString::fromStdString(issue.reason)},{"recovered",issue.recovered}});
+            m_decodeReport=QJsonObject{{"version",1},{"status",decoder.decodeIncomplete()?"partial":"completed_with_warnings"},{"intervals",issues}};
+        }
         if (totalFrames <= 0) {
             QMutexLocker locker(&m_mutex);
             if (m_currentError.isEmpty()) {
                 m_currentError = "No frames extracted from video";
             }
+            return;
+        }
+
+        if(decoder.decodeIncomplete()) {
+            QMutexLocker locker(&m_mutex);
+            m_currentError="Partial video decode; valid slides retained, see decode-issues.json";
             return;
         }
 

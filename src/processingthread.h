@@ -2,6 +2,7 @@
 #define PROCESSINGTHREAD_H
 
 #include <QThread>
+#include <QJsonObject>
 #include <atomic>
 #include <QMutex>
 #include <QWaitCondition>
@@ -175,6 +176,7 @@ private:
 
     int m_currentVideoIndex;
     QString m_currentError;
+    QJsonObject m_decodeReport;
 
     // Producer-consumer model for chunk-based processing
     ProcessingState m_processingState;

@@ -12,6 +12,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonArray>
 
 #include <opencv2/opencv.hpp>
 
@@ -372,7 +374,24 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return fail(QStringLiteral("No timeline.json in %1 (extract with \"Write timeline\" on)")
                         .arg(dir.dirName()));
     }
-    const QList<Segment> segments = buildSegments(timeline, slidesDir);
+    QList<Segment> segments = buildSegments(timeline, slidesDir);
+    QFile issuesFile(dir.filePath("decode-issues.json"));
+    if(issuesFile.exists()){
+        if(!issuesFile.open(QIODevice::ReadOnly))return fail("Cannot read decode-issues.json");
+        QJsonParseError err;
+        auto obj=QJsonDocument::fromJson(issuesFile.readAll(),&err).object();
+        if(err.error!=QJsonParseError::NoError||obj.value("status").toString()!="completed_with_warnings")return fail("Incomplete or invalid source decode");
+        const auto clean=segments;
+        for(const auto& v:obj.value("intervals").toArray()){
+            auto issue=v.toObject();const double a=issue.value("start").toDouble(),b=issue.value("end").toDouble();
+            if(!(b>a)||!issue.value("recovered").toBool())return fail("Invalid or unrecovered decode interval");
+            QString resumed;for(const auto& seg:clean)if(seg.start<=b)resumed=seg.file;
+            for(auto it=segments.begin();it!=segments.end();)if(it->start>=a&&it->start<=b)it=segments.erase(it);else ++it;
+            segments.append(Segment{a,QString(),true});segments.append(Segment{b,resumed,false});
+        }
+        std::stable_sort(segments.begin(),segments.end(),[](const auto& a,const auto& b){return a.start<b.start;});
+        result.warnings.append("Source decode gaps are explicitly marked in the video; original time retained.");
+    }
     if (std::none_of(segments.begin(), segments.end(), [](const Segment& seg) { return !seg.file.isEmpty(); })) {
         return fail(QStringLiteral("No slide images left in %1").arg(dir.dirName()));
     }
@@ -714,7 +733,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                     result.warnings << QStringLiteral("Cannot read %1").arg(segments[seg].file);
                 }
             }
-            const cv::Mat canvas = letterbox(image, width, height);
+            cv::Mat canvas = letterbox(image, width, height);
+            if(segments[seg].decodeGap)cv::putText(canvas,"SOURCE DECODE GAP",cv::Point(width/20,height/2),cv::FONT_HERSHEY_SIMPLEX,std::max(0.35,width/900.0),cv::Scalar(255,255,255),2,cv::LINE_AA);
             slideFrame.reset(av_frame_alloc());
             slideFrame->format = AV_PIX_FMT_YUV420P;
             ASEColor::tag(slideFrame.get(),color);

@@ -189,6 +189,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         require(options.targetHeight==0&&options.audioMode==VideoExportOptions::AudioMode::Copy,
                 "Smart Copy requires original resolution and Copy original audio");
         require(options.crf>=0&&options.crf<=51&&options.repeatSeconds>=0,"Invalid export settings");
+        require(!QFileInfo::exists(QDir(slidesDir).filePath("decode-issues.json")),"Smart Copy cannot certify corrupt source intervals; use explicitly marked slide export");
         TimelineData timeline;
         require(TimelineMetadata::load(slidesDir,timeline)&&!timeline.sourcePath.isEmpty(),"Missing source timeline");
         const QString source=QFileInfo(timeline.sourcePath).canonicalFilePath();

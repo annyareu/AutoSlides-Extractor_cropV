@@ -447,6 +447,8 @@ int CliRunner::run(const QStringList& arguments)
         obj.insert(QStringLiteral("slideCount"), slideCount);
         obj.insert(QStringLiteral("slidesDir"), slidesDir);
         obj.insert(QStringLiteral("exitCode"), EXIT_OK);
+        obj.insert("status",m_decodeReport.isEmpty()?"completed":"completed_with_warnings");
+        if(!m_decodeReport.isEmpty())obj.insert("decodeReport",m_decodeReport);
         emitEvent(QStringLiteral("done"), obj);
     } else {
         writeStdout(QString(QStringLiteral("done: %1 slides at %2")).arg(slideCount).arg(slidesDir));
@@ -1046,11 +1048,15 @@ int CliRunner::runProcessingStage(QString* outSlidesDir, int* outSlideCount)
         return rc;
     }
 
+    VideoQueueItem* item = queue.getVideo(0);
+    if(item&&!item->decodeReport.isEmpty()){
+        m_decodeReport=item->decodeReport;
+        if(m_jsonMode)emitEvent("decode_report",QJsonObject{{"path",m_decodeReport},{"status",m_processingResultCode==EXIT_OK?"completed_with_warnings":"partial"}});
+        else writeStdout("Decode warnings: "+m_decodeReport);
+    }
     if (m_processingResultCode != EXIT_OK) {
         return m_processingResultCode;
     }
-
-    VideoQueueItem* item = queue.getVideo(0);
     if (!item || item->outputDirectory.isEmpty()) {
         const QString msg = QStringLiteral("processing produced no output directory");
         if (m_jsonMode) {

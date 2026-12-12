@@ -59,6 +59,7 @@ private:
 
     int m_processingResultCode = 0;
     int m_processingSlideCount = 0;
+    QString m_decodeReport;
     bool m_processingFinished = false;
 
     QElapsedTimer m_frameProgressTimer;
