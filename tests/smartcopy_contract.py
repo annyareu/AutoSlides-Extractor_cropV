@@ -76,6 +76,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ASE-smartcopy-") as tmp:
         root = Path(tmp).resolve()
         source = fixture(root)
+        source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
         src = probe(source, "-show_streams", "-show_format")
         video = next(s for s in src["streams"] if s["codec_type"] == "video")
         assert video["has_b_frames"] > 0 and video["codec_tag_string"] == "avc1", video
@@ -98,6 +99,9 @@ def main():
                   "--downsample-width", "160", "--downsample-height", "90",
                   "--analysis-regions", roi_path, "--write-timeline"]
         out = root / "out"
+        out.mkdir()
+        occupied = out / "mixed.mp4"
+        occupied.write_bytes(b"existing result, do not overwrite")
         export = ["--export-video", "--video-smart-copy", "--motion-map", motion_path,
                   "--video-height", "0", "--video-audio", "copy", "--video-repeat", "0"]
         result = run([*common, "--output", out, *export])
@@ -105,7 +109,12 @@ def main():
         exported = [e for e in events if e["event"] == "video_exported"]
         assert len(exported) == 1 and any(e["event"] == "done" for e in events), events
         output = Path(exported[0]["path"])
-        assert output.is_file(), output
+        assert output.is_file() and output != occupied, output
+        assert occupied.read_bytes() == b"existing result, do not overwrite"
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == source_digest
+        assert not list(out.glob(".ase-export-*")), "staging directory leaked"
+        assert exported[0]["bytes"] == output.stat().st_size
+        assert any(e.get("event") == "video_progress" and e.get("percent") == 100 for e in events)
         slide_dirs = [p for p in out.iterdir() if p.is_dir() and (p / "timeline.json").is_file()]
         assert len(slide_dirs) == 1, slide_dirs
         saved = json.loads((slide_dirs[0] / "analysis-regions.json").read_text(encoding="utf-8"))
@@ -122,6 +131,23 @@ def main():
         assert audio_hash(source) == audio_hash(output), "Decoded audio differs"
         print(f"Native Smart Copy: {len(original_frames)} -> {len(output_frames)} frames, "
               "48 original motion frames pixel-identical, duration and decoded audio identical.", flush=True)
+
+        # Static Video used to truncate the source when --output was its parent.
+        # This is a disposable fixture, never a user's only copy.
+        static = run([*common, "--output", root, "--export-video",
+                      "--video-audio", "copy", "--video-height", "0", "--video-repeat", "0"])
+        static_events = [json.loads(line) for line in static.stdout.decode("utf-8").splitlines()]
+        static_export = [e for e in static_events if e["event"] == "video_exported"]
+        assert len(static_export) == 1, static_events
+        static_path = Path(static_export[0]["path"])
+        assert static_path.is_file() and static_path != source, static_path
+        assert static_export[0]["bytes"] == static_path.stat().st_size
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == source_digest
+        assert occupied.read_bytes() == b"existing result, do not overwrite"
+        assert audio_hash(source) == audio_hash(static_path), "Static Video copy audio differs"
+        assert frame_hashes(static_path), "Static Video cannot be decoded"
+        assert not list(root.glob(".ase-export-*")), "staging directory leaked"
+        print("Static Video: same-directory collision preserves source and emits actual output path.", flush=True)
 
         # A map that has not been reviewed must never authorize the export.
         motion["reviewed"] = False
