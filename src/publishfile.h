@@ -1,3 +1,4 @@
+#include <string>
 #pragma once
 // Publish only a closed, private staging file. Never replace a directory entry.
 #include <filesystem>

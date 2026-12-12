@@ -1,3 +1,4 @@
+#include <string>
 #include "publishfile.h"
 #include <chrono>
 #include <fstream>
