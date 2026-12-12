@@ -25,6 +25,7 @@ public:
     explicit CliRunner(QObject* parent = nullptr);
 
     int run(const QStringList& arguments);
+    QString validateStage(const QStringList& arguments);
 
 private:
     void requestCancel();
@@ -41,7 +42,7 @@ private:
     void finishProgressBar();
 
     void emitEvent(const QString& event, QJsonObject fields, bool toStderr = false);
-    void emitError(const QString& category, const QString& message, int exitCode);
+    void emitError(const QString& category, const QString& message, int exitCode,const QString& reasonCode=QString());
     QJsonObject parseVideoInfoString(const QString& raw) const;
 
     void installSignalHandlers();

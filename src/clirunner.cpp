@@ -164,10 +164,11 @@ void CliRunner::emitEvent(const QString& event, QJsonObject fields, bool toStder
     std::fflush(fp);
 }
 
-void CliRunner::emitError(const QString& category, const QString& message, int exitCode)
+void CliRunner::emitError(const QString& category, const QString& message, int exitCode,const QString& reasonCode)
 {
     QJsonObject obj;
     obj.insert(QStringLiteral("category"), category);
+    obj.insert("reasonCode",reasonCode.isEmpty()?category:reasonCode);
     obj.insert(QStringLiteral("message"), message);
     obj.insert(QStringLiteral("exitCode"), exitCode);
     emitEvent(QStringLiteral("error"), obj, /*toStderr=*/true);
@@ -301,6 +302,12 @@ int CliRunner::cancellationExit(){
         m_cancelHandled=true;
     }
     return code;
+}
+
+QString CliRunner::validateStage(const QStringList& arguments){
+    ConfigManager manager;m_config=manager.loadConfig();QString error;
+    if(!parseArgs(arguments,&error)&&error.isEmpty())return QStringLiteral("Invalid stage arguments");
+    return error;
 }
 
 int CliRunner::run(const QStringList& arguments)
@@ -1200,7 +1207,7 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
     if (!result.ok) {
         const QString msg = QStringLiteral("video export failed: ") + result.error;
         if (m_jsonMode) {
-            emitError(QStringLiteral("video_export"), msg, EXIT_VIDEO_EXPORT_FAILED);
+            emitError(QStringLiteral("video_export"), msg, EXIT_VIDEO_EXPORT_FAILED,result.errorCode);
         } else {
             writeStderr(QStringLiteral("error: ") + msg);
         }

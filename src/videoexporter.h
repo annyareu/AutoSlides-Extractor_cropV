@@ -47,6 +47,7 @@ struct VideoExportResult {
     bool ok = false;
     bool cancelled = false;
     QString error;
+    QString errorCode=QStringLiteral("video_export_failed");
     QString outputPath;
     QString motionMapPath;
     int frames = 0;             // encoded video frames

@@ -1,4 +1,5 @@
 #include "scenario.h"
+#include "clirunner.h"
 #include "settingsstore.h"
 #include "analysisregions.h"
 #include "mlclassifier.h"
@@ -131,6 +132,15 @@ QString checkArgs(const QJsonArray& args,const QString& kind){
     return {};
 }
 QStringList arguments(const QJsonArray& arr){QStringList a;for(auto v:arr)a.append(v.toString());return a;}
+QString preflight(const QJsonArray& arr,const QString& kind){
+    if(kind=="external")return {};
+    QStringList a={QCoreApplication::applicationFilePath(),"--video","scenario-input.mp4","--output","scenario-output"};
+    if(kind=="video")a<<"--export-video";if(kind=="pdf")a<<"--export-pdf";a+=arguments(arr);
+    for(qsizetype i=0;i+1<a.size();++i)if(a.at(i)=="--ml-model"||a.at(i)=="--motion-map"){
+        const auto v=a.at(i+1);if(!v.isEmpty()&&!QFileInfo::exists(v))return "Missing input file: "+v;
+    }
+    CliRunner cli;return cli.validateStage(a);
+}
 std::atomic<bool> interrupted{false};
 void sig(int){interrupted.store(true);}
 bool cancel(const QString& token){return interrupted.load()||(!token.isEmpty()&&QFileInfo::exists(token));}
@@ -157,12 +167,13 @@ QJsonObject profile(QString id,QString name,QJsonArray steps){
 }
 QList<QJsonObject> ASEScenario::profiles(){
     auto extract=step("extract","extract",QJsonArray{"--video-decoder","Auto"});
+    auto cpuExtract=step("extract","extract",QJsonArray{"--video-decoder","CPU"});
     auto ml=step("classify","postprocess",QJsonArray{"--ml-classify","--ml-execution-provider","CPU","--ml-delete-maybe-slides","false"},"extract");
     auto hybrid=step("hybrid","video",QJsonArray{"--video-smart-copy","--video-auto-motion","--video-height","0","--video-audio","copy"},"classify");
     return {profile("slides","Extract slides",QJsonArray{extract}),
         profile("slides-pdf","Extract slides and PDF",QJsonArray{extract,step("pdf","pdf",{},"extract")}),
         profile("smart-auto","Slides + independent automatic motion + Smart Copy",QJsonArray{extract,step("hybrid","video",QJsonArray{"--video-smart-copy","--video-auto-motion","--video-height","0","--video-audio","copy"},"extract")}),
-        profile("local-ml-smart","Local ML + conservative Smart Copy",QJsonArray{extract,ml,hybrid}),
+        profile("local-ml-smart","Local ML (CPU) + conservative Smart Copy",QJsonArray{cpuExtract,ml,hybrid}),
         profile("reviewed","Smart Copy using reviewed source motion map",QJsonArray{extract,step("hybrid","video",QJsonArray{"--video-smart-copy","--video-height","0","--video-audio","copy"},"extract")})};
 }
 QString ASEScenario::validate(const QJsonObject& scenario,bool allowExternal){
@@ -179,6 +190,7 @@ QString ASEScenario::validate(const QJsonObject& scenario,bool allowExternal){
         if(!input.isEmpty()&&!seen.contains(input))return id+": invalid or forward input reference";
         if(!s.value("args").isArray())return id+": args array required";
         const auto err=checkArgs(s.value("args").toArray(),kind);if(!err.isEmpty())return id+": "+err;
+        const auto invalid=preflight(s.value("args").toArray(),kind);if(!invalid.isEmpty())return id+": "+invalid;
         if(s.contains("optional")&&!s.value("optional").isBool())return id+": optional must be boolean";
         int timeout=s.value("timeoutSec").toInt(14400);if(timeout<1||timeout>86400)return id+": timeoutSec outside 1..86400";
         if(kind=="postprocess"){auto a=arguments(s.value("args").toArray());if(!a.contains("--ml-classify")&&!a.contains("--phash-redundant")&&!a.contains("--phash-exclusion")&&!a.contains("--phash-exclusion-hashes"))return id+": post-processing action required";}
@@ -191,9 +203,11 @@ QString ASEScenario::validate(const QJsonObject& scenario,bool allowExternal){
         }
         if(s.contains("fallback")){
             auto f=s.value("fallback").toObject();auto codes=f.value("exitCodes").toArray();
-            if(!f.value("errorContains").isString()||f.value("errorContains").toString().trimmed().isEmpty())return id+": fallback requires an explicit errorContains condition";
+            const auto reasons=f.value("reasonCodes").toArray();if(reasons.isEmpty())return id+": fallback requires explicit reasonCodes";
+            for(auto reason:reasons)if(!reason.isString()||reason.toString().isEmpty())return id+": invalid fallback reason code";
             if(kind=="external"||!f.value("args").isArray()||codes.isEmpty())return id+": invalid fallback";
             const auto err=checkArgs(f.value("args").toArray(),kind);if(!err.isEmpty())return id+": fallback "+err;
+            const auto invalid=preflight(f.value("args").toArray(),kind);if(!invalid.isEmpty())return id+": fallback "+invalid;
             for(auto c:codes)if(c.toInt()<3||c.toInt()>7)return id+": fallback may only name explicit operation failure codes 3..7";
         }
         if(kind=="extract"||kind=="postprocess")slideSteps.insert(id);seen.insert(id);
@@ -375,8 +389,11 @@ int ASEScenario::runCli(const QStringList& argv){
                 attempts.append(state);state.insert("attempts",attempts);update(id,state);
                 if(success){paths.insert(id,outputs.first().toObject().value("path"));break;}
                 if(cancelled||timedOut||cancel(token)){exitCode=cancelled?130:8;break;}
-                bool retry=false;if(!attempt&&!fallback.value("errorContains").toString().isEmpty()&&QString::fromUtf8(errorTail).contains(fallback.value("errorContains").toString(),Qt::CaseInsensitive))for(auto code:fallback.value("exitCodes").toArray())if(code.toInt()==rc)retry=true;
+                bool retry=false;QString reasonCode;
+                for(const auto& line:errorTail.split('\n')){auto e=QJsonDocument::fromJson(line).object();if(e.value("event")=="error"&&e.value("exitCode").toInt()==rc)reasonCode=e.value("reasonCode").toString();}
+                if(!attempt&&!reasonCode.isEmpty()&&fallback.value("reasonCodes").toArray().contains(QJsonValue(reasonCode)))for(auto code:fallback.value("exitCodes").toArray())if(code.toInt()==rc)retry=true;
                 if(!retry)break;
+                emitLine("scenario_retry_authorized",{{"step",id},{"reasonCode",reasonCode},{"exitCode",rc}});
             }
             if(exitCode)break;
             if(!success){

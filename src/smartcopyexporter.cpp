@@ -242,7 +242,9 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         std::vector<MotionPlan::Range> marks;
         if(!options.autoMotion){
             const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
-            QJsonObject oldRoi;marks=MotionMap::load(map,id,&oldRoi);
+            QJsonObject oldRoi;
+            if(!QFileInfo::exists(map)){result.errorCode="motion_map_missing";throw std::runtime_error("Cannot open motion-intervals.json: not found");}
+            try{marks=MotionMap::load(map,id,&oldRoi);}catch(...){result.errorCode="motion_map_invalid";throw;}
             require(oldRoi==MotionMap::regionObject(regions),"Analysis areas changed since motion review; review the map again");
             result.motionMapPath=map;
         }else require(options.motionMapPath.isEmpty(),"Choose automatic analysis OR reviewed motion map");

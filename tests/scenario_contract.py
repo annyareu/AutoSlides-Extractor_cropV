@@ -78,6 +78,15 @@ def main():
             f.seek(-1,2); f.write(b)
         os.utime(src,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
         assert sha(src)==original
+        fallback=dict(hybrid)
+        fallback["input"]="slides"
+        fallback["args"]=["--video-smart-copy","--video-height","0","--video-audio","copy"]
+        fallback["fallback"]={"exitCodes":[6],"reasonCodes":["motion_map_missing"],"args":hybrid["args"]}
+        write(spec,{**scenario,"steps":[extract,fallback]})
+        fallback_events=run(common)
+        assert any(e.get("event")=="scenario_retry_authorized" and e.get("reasonCode")=="motion_map_missing" for e in fallback_events)
+        fallback_report=read(fallback_events[-1]["report"])
+        assert fallback_report["status"]=="completed_with_warnings" and len(fallback_report["steps"]["video"]["attempts"])==2
         token=root/"cancel-now";token.touch()
         cancel=run([*common,"--cancel-file",token],130)[-1]
         assert cancel["status"]=="cancelled" and not cancel["outputs"],cancel
