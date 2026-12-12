@@ -550,6 +550,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
                        "audio. Implies --write-timeline."));
     QCommandLineOption smartCopyOpt(QStringLiteral("video-smart-copy"),
         QStringLiteral("Use reviewed motion intervals; preserve original H.264/AAC packets. Experimental."));
+    QCommandLineOption autoMotionOpt("video-auto-motion","Automatic unreviewed full-decode content verification; requires Smart Copy.");
     QCommandLineOption motionMapOpt(QStringLiteral("motion-map"),
         QStringLiteral("Explicit reviewed motion-intervals.json for Smart Copy."), QStringLiteral("path"));
     QCommandLineOption videoHeightOpt(QStringLiteral("video-height"),
@@ -628,7 +629,7 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     parser.addOption(pdfQualityOpt);
     parser.addOption(exportVideoOpt);
     parser.addOption(smartCopyOpt);
-    parser.addOption(motionMapOpt);
+    parser.addOption(motionMapOpt);parser.addOption(autoMotionOpt);
     parser.addOption(videoHeightOpt);
     parser.addOption(videoCrfOpt);
     parser.addOption(videoRepeatOpt);
@@ -913,6 +914,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     }
     m_videoOptions = VideoExportOptions();
     m_videoOptions.smartCopy = parser.isSet(smartCopyOpt);
+    m_videoOptions.autoMotion=parser.isSet(autoMotionOpt);
+    if(m_videoOptions.autoMotion&&(!m_videoOptions.smartCopy||parser.isSet(motionMapOpt))){*errorOut="--video-auto-motion requires Smart Copy and no explicit motion map";return false;}
     if ((m_videoOptions.smartCopy && (!m_exportVideo || m_config.compatibleMode)) ||
         (parser.isSet(motionMapOpt) && !m_videoOptions.smartCopy)) {
         *errorOut = QStringLiteral("--video-smart-copy requires --export-video in desktop mode; --motion-map requires Smart Copy");
@@ -1169,6 +1172,7 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
         obj.insert(QStringLiteral("frames"), result.frames);
         obj.insert(QStringLiteral("chapters"), result.chapters);
         obj.insert(QStringLiteral("audio"), result.audioInfo);
+        if(!result.motionMapPath.isEmpty())obj.insert("motionMap",result.motionMapPath);
         emitEvent(QStringLiteral("video_exported"), obj);
     } else {
         writeStdout(QString(QStringLiteral("[video] %1 (%2 MB, %3 frames, %4 chapters, audio: %5)"))

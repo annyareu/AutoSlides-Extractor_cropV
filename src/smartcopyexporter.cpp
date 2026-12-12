@@ -2,6 +2,9 @@
 // B-frame GOPs are retained whole, with original PTS/DTS and VCL NAL bytes.
 // Sparse stills occupy existing decode-time slots. No full-video re-encode.
 #include "smartcopyexporter.h"
+#include "hardwaredecoder.h"
+#include "autocontent.h"
+#include <QSaveFile>
 #include "colorconversion.h"
 #include "smartcopyplan.h"
 #include "motionmap.h"
@@ -228,18 +231,16 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                 "Source/timeline clock differs");
         if(ASEColor::parameters(p).guessed)result.warnings<<QStringLiteral("Source color tags incomplete; using deterministic HD/SD matrix and pixel-format range defaults.");
         const auto id=MotionMap::identity(source,av_rescale_q(duration,tb,us));
-        const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
-        QJsonObject oldRoi;
-        const auto marks=MotionMap::load(map,id,&oldRoi);
         AnalysisRegions regions;
-        require(AnalysisRegions::load(slidesDir,regions)&&oldRoi==MotionMap::regionObject(regions),
-                "Analysis areas changed since motion review; review the map again");
+        require(AnalysisRegions::load(slidesDir,regions),"Invalid analysis regions");
+        std::vector<MotionPlan::Range> marks;
+        if(!options.autoMotion){
+            const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
+            QJsonObject oldRoi;marks=MotionMap::load(map,id,&oldRoi);
+            require(oldRoi==MotionMap::regionObject(regions),"Analysis areas changed since motion review; review the map again");
+            result.motionMapPath=map;
+        }else require(options.motionMapPath.isEmpty(),"Choose automatic analysis OR reviewed motion map");
         std::vector<SmartPlan::Range> keep;
-        for(auto r:marks){
-            const Time a=std::max<Time>(0,av_rescale_q_rnd(r.start,us,tb,AV_ROUND_DOWN));
-            const Time b=std::min<Time>(duration,av_rescale_q_rnd(r.end,us,tb,AV_ROUND_UP));
-            if(a<b)keep.push_back({a,b});
-        }
         const auto params=parameters(p);
         QByteArray headers;for(const auto& n:params)appendNal(headers,reinterpret_cast<const uint8_t*>(n.constData()),int(n.size()));
         std::vector<SmartPlan::Packet> stamps;
@@ -254,7 +255,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                 require(!idr||(packet->flags&AV_PKT_FLAG_KEY),"Unmarked IDR");
                 require(packet->pts!=AV_NOPTS_VALUE&&packet->dts!=AV_NOPTS_VALUE,"Missing video timestamp");
                 stamps.push_back({packet->pts,packet->dts,packet->duration,idr});
-                if(stamps.size()%256==0)report(.1*std::clamp(double(packet->pts)/duration,0.,1.));
+                if(stamps.size()%256==0)report((options.autoMotion?.025:.1)*std::clamp(double(packet->pts)/duration,0.,1.));
             }
             av_packet_unref(packet.get());
         }
@@ -290,6 +291,55 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             slideTimes[t]=index;
         }
         require(!stamps.empty(),"Source contains no video packets");
+        if(options.autoMotion){
+            HardwareDecoder decoder;
+            require(decoder.openVideo(source.toUtf8().toStdString(),false,false),"Cannot open CPU independent content verifier");
+            qint64 span=0;require(decoder.motionVideoSpan(span)&&span==id.value("durationUs").toInteger(),"Automatic scan clock differs");
+            const auto mapped=regions.toFrameSize(QSize(p->width,p->height));
+            std::vector<Time> expected;expected.reserve(stamps.size());
+            for(auto stamp:stamps)expected.push_back(av_rescale_q(stamp.pts,tb,us));
+            std::sort(expected.begin(),expected.end());
+            std::vector<MotionPlan::Range> raw;
+            size_t count=0;Time prev=0;bool previousDiff=true;
+            int lastSlide=-2;cv::Mat still;
+            const bool scanned=decoder.scanMotionFrames([&](const cv::Mat& frame,qint64 t){
+                if(count>=expected.size()||std::abs(t-expected[count])>1)return false;
+                if(count&&previousDiff&&t>prev)raw.push_back({std::max<Time>(0,prev-150000),std::min<Time>(span,t+150000)});
+                const Time slot=stamps.empty()?0:av_rescale_q(t,us,tb);
+                auto it=slideTimes.upper_bound(slot);
+                const int slide=it==slideTimes.begin()?-1:std::prev(it)->second;
+                if(slide!=lastSlide){
+                    still.release();
+                    if(slide>=0){
+                        cv::Mat loaded=ImageIOHelper::imreadUnicode(QDir(slidesDir).filePath(images.at(slide)),cv::IMREAD_COLOR);
+                        if(loaded.cols==frame.cols&&loaded.rows==frame.rows)still=mapped.comparisonImage(loaded).clone();
+                    }
+                    lastSlide=slide;
+                }
+                const cv::Mat comparison=mapped.comparisonImage(frame);
+                previousDiff=still.empty()||comparison.size()!=still.size()||
+                    ASEContent::differs(comparison.data,comparison.step,still.data,still.step,comparison.cols,comparison.rows);
+                prev=t;++count;if(count%16==0)report(.025+.075*double(t)/span);return true;
+            },p->width);
+            require(scanned&&count==expected.size(),"Independent full-decode scan did not cover all source presentation timestamps");
+            if(previousDiff)raw.push_back({std::max<Time>(0,prev-150000),span});
+            if(expected.front()>0)raw.push_back({0,expected.front()});
+            marks=MotionPlan::normalize(std::move(raw),span);
+            QJsonArray intervals;for(auto r:marks)intervals.append(QJsonObject{{"startUs",qint64(r.start)},{"endUs",qint64(r.end)}});
+            const QJsonObject document{{"version",1},{"source",id},{"analysisRegions",MotionMap::regionObject(regions)},
+                {"reviewed",false},{"provenance","auto_conservative"},{"method","full-frame held-slide tile comparison v1"},{"scannedFrames",qint64(count)},{"intervals",intervals}};
+            VideoExportTarget mapTarget(QDir(slidesDir).filePath("motion-auto.json"));
+            require(mapTarget.isValid(),"Cannot stage automatic motion map");
+            QFile f(mapTarget.stagedPath());const auto bytes=QJsonDocument(document).toJson();
+            require(f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size()&&f.flush(),"Cannot write automatic motion map");f.close();
+            QString error;require(mapTarget.publish(result.motionMapPath,error),"Cannot publish automatic motion map");
+            result.warnings<<QString("Automatic unreviewed content scan: %1 frames, %2 retained intervals (CPU).").arg(count).arg(marks.size());
+        }
+        for(auto r:marks){
+            const Time a=std::max<Time>(0,av_rescale_q_rnd(r.start,us,tb,AV_ROUND_DOWN));
+            const Time b=std::min<Time>(duration,av_rescale_q_rnd(r.end,us,tb,AV_ROUND_UP));
+            if(a<b)keep.push_back({a,b});
+        }
         const auto plan=SmartPlan::build(stamps,duration,keep,slideTimes,
                                         Time(options.repeatSeconds)*tb.den);
         report(.1);

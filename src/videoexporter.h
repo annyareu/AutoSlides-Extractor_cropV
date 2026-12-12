@@ -21,6 +21,7 @@ struct VideoExportOptions {
     int crf = 23;               // x264 constant quality (lower = better/larger)
     bool smartCopy = false;     // Explicit opt-in; reviewed motion intervals only
     QString motionMapPath;      // Empty = recorded source/slides sidecar
+    bool autoMotion=false;       // Independently compare every source frame to retained slides
     int repeatSeconds = 120;    // re-send the current slide this often; 0 = only at changes
 
     AudioMode audioMode = AudioMode::Aac;
@@ -47,6 +48,7 @@ struct VideoExportResult {
     bool cancelled = false;
     QString error;
     QString outputPath;
+    QString motionMapPath;
     int frames = 0;             // encoded video frames
     int chapters = 0;
     double durationSeconds = 0.0;

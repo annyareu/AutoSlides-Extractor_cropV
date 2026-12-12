@@ -38,7 +38,7 @@ bool HardwareDecoder::scanMotionFrames(const std::function<bool(const cv::Mat&,q
         if(!valid || m_shouldCancel) return;
         int64_t ts=frame->best_effort_timestamp;
         if(ts==AV_NOPTS_VALUE) ts=frame->pts;
-        if(ts==AV_NOPTS_VALUE || (frame->flags&AV_FRAME_FLAG_CORRUPT) ||
+        if(ts==AV_NOPTS_VALUE || (frame->flags&AV_FRAME_FLAG_CORRUPT) || frame->decode_error_flags ||
            frame->width!=m_videoInfo.width || frame->height!=m_videoInfo.height) {valid=false;return;}
         if(ts<st->start_time) return;
         const qint64 t=av_rescale_q(ts-st->start_time,st->time_base,AVRational{1,1000000});
