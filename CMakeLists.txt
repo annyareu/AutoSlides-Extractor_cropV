@@ -475,6 +475,8 @@ qt6_standard_project_setup()
 # Source files
 set(SOURCES
     ${EXTRACTION_SOURCES}
+    src/scenario.cpp
+    src/scenariodialog.cpp
     src/mainwindow.cpp
     src/settingsdialog.cpp
     src/rangeslider.cpp

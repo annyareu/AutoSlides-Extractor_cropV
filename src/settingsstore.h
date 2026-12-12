@@ -29,6 +29,8 @@ inline QString chooseFile(const QString& portableDir, const QString& userDir)
 inline QString filePath()
 {
     static const QString path = [] {
+        const auto snapshot=qEnvironmentVariable("ASE_SETTINGS_FILE");
+        if(!snapshot.isEmpty()&&QFileInfo(snapshot).isFile())return QFileInfo(snapshot).absoluteFilePath();
         QString portableDir;
 #ifdef Q_OS_WIN
         portableDir = QCoreApplication::applicationDirPath();

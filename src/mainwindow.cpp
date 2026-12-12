@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "scenario.h"
 #include "motionreview.h"
 #include "motionmap.h"
 #include "postprocessor.h"
@@ -457,6 +458,14 @@ void MainWindow::setupVideoInputSection()
             m_statusText->append("Reviewed motion map saved.");
     });
 
+    auto* scenarios=new QPushButton("Scenarios...",m_leftPanel);
+    layout->addWidget(scenarios);
+    connect(scenarios,&QPushButton::clicked,this,[this]{
+        if(m_processingThread->isRunning())return;
+        auto* video=m_videoQueue->getVideo(m_queueTable->currentRow());
+        if(!video){QMessageBox::information(this,"Scenarios","Select a video first.");return;}
+        ASEScenario::dialog(this,video->filePath,m_outputDirEdit->text(),video->analysisRegions);
+    });
     m_leftLayout->addWidget(m_videoInputGroup, 0);  // No vertical stretch - fixed height
 }
 

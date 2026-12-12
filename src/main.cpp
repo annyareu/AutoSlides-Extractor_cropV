@@ -10,6 +10,7 @@
 #include <QIcon>
 #endif
 #include "mainwindow.h"
+#include "scenario.h"
 #endif
 
 namespace {
@@ -72,8 +73,13 @@ int runCli(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
     setApplicationProperties();
+    const auto args=cliArguments();
+#ifndef AUTOSLIDES_ELECTRON_HELPER
+    if(args.contains("--scenario")||args.contains("--scenario-profile")||args.contains("--validate-scenario")||args.contains("--capabilities"))
+        return ASEScenario::runCli(args);
+#endif
     CliRunner runner;
-    return runner.run(cliArguments());
+    return runner.run(args);
 }
 
 } // namespace
