@@ -129,7 +129,7 @@ void ReviewSlidesDialog::setupFoldersPage()
 
     m_emptyTrashFoldersButton = new QPushButton("Empty Trash", m_foldersPage);
     m_emptyTrashFoldersButton->setEnabled(false);
-    m_emptyTrashFoldersButton->setToolTip("Permanently empty the trash for the selected folders");
+    m_emptyTrashFoldersButton->setToolTip(m_emptyTrashToSystemTrash ? "Move the selected folders' trash to the system recycle bin" : "Permanently delete the selected folders' trashed files");
     buttonLayout->addWidget(m_emptyTrashFoldersButton);
 
     layout->addLayout(buttonLayout);
@@ -224,7 +224,7 @@ void ReviewSlidesDialog::setupImagesPage()
     buttonLayout->addWidget(m_closeImagesButton);
 
     m_emptyTrashFolderButton = new QPushButton("Empty Trash", m_imagesPage);
-    m_emptyTrashFolderButton->setToolTip("Permanently empty the trash for this folder");
+    m_emptyTrashFolderButton->setToolTip(m_emptyTrashToSystemTrash ? "Move this folder's trash to the system recycle bin" : "Permanently delete this folder's trashed files");
     buttonLayout->addWidget(m_emptyTrashFolderButton);
 
     m_deleteButton = new QPushButton("Delete Selected", m_imagesPage);

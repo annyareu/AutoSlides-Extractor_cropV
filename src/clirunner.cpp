@@ -1116,6 +1116,20 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
             writeStdout(QStringLiteral("warning: ") + w);
         }
     }
+    if (result.cancelled) {
+        const int sig = g_cancelSignal.load();
+        const int rc = sig == SIGTERM ? EXIT_CANCELLED_SIGTERM : EXIT_CANCELLED_SIGINT;
+        if (m_jsonMode && !m_cancelHandled) {
+            QJsonObject obj;
+            obj.insert(QStringLiteral("signal"), sig == SIGTERM ? QStringLiteral("SIGTERM") : QStringLiteral("SIGINT"));
+            obj.insert(QStringLiteral("exitCode"), rc);
+            emitEvent(QStringLiteral("cancelled"), obj);
+        } else if (!m_cancelHandled) {
+            writeStderr(QStringLiteral("cancelled by signal"));
+        }
+        m_cancelHandled = true;
+        return rc;
+    }
     if (!result.ok) {
         const QString msg = QStringLiteral("video export failed: ") + result.error;
         if (m_jsonMode) {
@@ -1126,10 +1140,10 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
         return EXIT_VIDEO_EXPORT_FAILED;
     }
 
-    const qint64 bytes = QFileInfo(outPath).size();
+    const qint64 bytes = QFileInfo(result.outputPath).size();
     if (m_jsonMode) {
         QJsonObject obj;
-        obj.insert(QStringLiteral("path"), outPath);
+        obj.insert(QStringLiteral("path"), result.outputPath);
         obj.insert(QStringLiteral("bytes"), bytes);
         obj.insert(QStringLiteral("durationSeconds"), result.durationSeconds);
         obj.insert(QStringLiteral("frames"), result.frames);
@@ -1138,7 +1152,7 @@ int CliRunner::runVideoExportStage(const QString& slidesDir)
         emitEvent(QStringLiteral("video_exported"), obj);
     } else {
         writeStdout(QString(QStringLiteral("[video] %1 (%2 MB, %3 frames, %4 chapters, audio: %5)"))
-                        .arg(outPath)
+                        .arg(result.outputPath)
                         .arg(bytes / 1048576.0, 0, 'f', 1)
                         .arg(result.frames)
                         .arg(result.chapters)

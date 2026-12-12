@@ -8,7 +8,7 @@
 #include "imageiohelper.h"
 #include <QByteArray>
 #include <QCryptographicHash>
-#include <QTemporaryFile>
+#include "videoexporttarget.h"
 #include <QFileInfo>
 #include <cmath>
 #include <cstring>
@@ -180,7 +180,7 @@ struct StillEncoder {
 VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const QString& outputPath,
     const VideoExportOptions& options,const VideoExporter::ProgressFn& progress)
 {
-    VideoExportResult result;result.outputPath=outputPath;
+    VideoExportResult result;
     bool cancelled=false;
     auto report=[&](double f){if(progress&&!progress(std::clamp(f,0.,1.))){
         cancelled=true;throw std::runtime_error("Cancelled");}};
@@ -188,7 +188,6 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         require(options.targetHeight==0&&options.audioMode==VideoExportOptions::AudioMode::Copy,
                 "Smart Copy requires original resolution and Copy original audio");
         require(options.crf>=0&&options.crf<=51&&options.repeatSeconds>=0,"Invalid export settings");
-        require(!QFileInfo::exists(outputPath),"Smart Copy requires a new output file; existing files are not overwritten");
         TimelineData timeline;
         require(TimelineMetadata::load(slidesDir,timeline)&&!timeline.sourcePath.isEmpty(),"Missing source timeline");
         const QString source=QFileInfo(timeline.sourcePath).canonicalFilePath();
@@ -292,10 +291,11 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                                         Time(options.repeatSeconds)*tb.den);
         report(.1);
         // Keep the requested output untouched until packet and clock validation succeeds.
-        QTemporaryFile temp(QDir(QFileInfo(outputPath).absolutePath()).filePath(".ase-smart-XXXXXX.mp4"));
-        require(temp.open(),"Cannot create temporary output");temp.close();
+        VideoExportTarget target(outputPath);
+        if(!target.isValid())throw std::runtime_error((QStringLiteral("Cannot create temporary output: ")+target.errorString()).toStdString());
+        const QString stagedPath=target.stagedPath();
         Output out;
-        avCheck(avformat_alloc_output_context2(&out.p,nullptr,"mp4",temp.fileName().toUtf8().constData()),"Create MP4");
+        avCheck(avformat_alloc_output_context2(&out.p,nullptr,"mp4",stagedPath.toUtf8().constData()),"Create MP4");
         require(out.p,"Cannot allocate MP4");
         out.p->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
         std::vector<std::unique_ptr<Digest>> original(in->nb_streams);
@@ -311,7 +311,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         std::unique_ptr<StillEncoder> still;
         if(std::any_of(plan.entries.begin(),plan.entries.end(),[](auto e){return !e.copy;}))
             still=std::make_unique<StillEncoder>(v,options.crf);
-        avCheck(avio_open(&out.p->pb,temp.fileName().toUtf8().constData(),AVIO_FLAG_WRITE),"Open temporary MP4");
+        avCheck(avio_open(&out.p->pb,stagedPath.toUtf8().constData(),AVIO_FLAG_WRITE),"Open temporary MP4");
         AVDictionary* mux=nullptr;
         av_dict_set(&mux,"movflags","+faststart",0);av_dict_set(&mux,"use_editlist","1",0);
         av_dict_set(&mux,"video_track_timescale",QByteArray::number(tb.den).constData(),0);
@@ -364,7 +364,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         require(ret==AVERROR_EOF&&k==plan.entries.size()&&frameIndex==stamps.size(),"Incomplete source copy");
         avCheck(av_write_trailer(out.p),"Finalize MP4");avCheck(avio_closep(&out.p->pb),"Close MP4");
         input.reset();report(.75);
-        auto check=openInput(temp.fileName());
+        auto check=openInput(stagedPath);
         require(check->nb_streams==in->nb_streams&&check->streams[vi]->duration==duration&&
                 check->streams[vi]->start_time==0&&check->streams[vi]->codecpar->width==p->width&&
                 check->streams[vi]->codecpar->height==p->height,"Output duration, geometry or stream count changed");
@@ -395,13 +395,15 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             require(equalDigest(*original[i],*finalHashes[i]),"Copied packet contents or timestamps differ");
         check.reset();
         require(MotionMap::identity(source,id.value("durationUs").toInteger())==id,"Source changed during export");
-        report(1.);
-        require(QFile::rename(temp.fileName(),outputPath),"Cannot publish verified MP4 (destination exists or write failed)");
+        report(.99);
+        QString publishError;
+        if(!target.publish(result.outputPath,publishError))throw std::runtime_error(publishError.toStdString());
         result.ok=true;result.frames=int(plan.entries.size());result.durationSeconds=duration*av_q2d(tb);
         result.audioInfo=in->nb_streams>1?QStringLiteral("copied (AAC, all tracks)"):QStringLiteral("none");
         result.warnings<<QString("Smart Copy: %1 original video packets retained; ranges expanded to complete IDR GOPs. Packet content and PTS/DTS verified.")
             .arg(original[vi]->count);
         result.warnings<<QStringLiteral("Experimental AVC3 output: decoded-pixel equality and player compatibility must be tested separately.");
+        if(progress)progress(1.); // already committed; ignore a late cancel
     }catch(const std::exception& e){result.error=QString::fromUtf8(e.what());result.cancelled=cancelled;}
     return result;
 }

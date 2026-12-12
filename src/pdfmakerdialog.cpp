@@ -1203,7 +1203,7 @@ void PdfMakerDialog::onMakeVideo()
     if (folders.size() == 1) {
         const QString defaultName = stripSlidesPrefix(QFileInfo(folders.first()).fileName()) + ".mp4";
         singlePath = QFileDialog::getSaveFileName(this, "Save Video", m_baseOutputDir + "/" + defaultName,
-                                                  "MP4 Video (*.mp4)");
+                                                  "MP4 Video (*.mp4)", nullptr, QFileDialog::DontConfirmOverwrite);
         if (singlePath.isEmpty()) {
             return;
         }
@@ -1267,13 +1267,13 @@ void PdfMakerDialog::onMakeVideo()
             emit statusMessage(QString("Video failed for %1: %2").arg(name, result.error));
         } else {
             ++written;
-            lastWritten = outPath;
+            lastWritten = result.outputPath;
             emit statusMessage(QString("Wrote %1 (%2 MB, audio: %3)")
-                                   .arg(QFileInfo(outPath).fileName())
-                                   .arg(QFileInfo(outPath).size() / 1048576.0, 0, 'f', 1)
+                                   .arg(QFileInfo(result.outputPath).fileName())
+                                   .arg(QFileInfo(result.outputPath).size() / 1048576.0, 0, 'f', 1)
                                    .arg(result.audioInfo));
         }
-        m_progressBar->setValue(1000 * (i + 1));
+        if (result.ok) m_progressBar->setValue(1000 * (i + 1));
     }
 
     if (written > 0) {

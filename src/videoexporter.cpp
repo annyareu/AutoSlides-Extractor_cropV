@@ -1,4 +1,5 @@
 #include "videoexporter.h"
+#include "videoexporttarget.h"
 #include "smartcopyexporter.h"
 #include "timelinemetadata.h"
 #include "imageiohelper.h"
@@ -338,18 +339,16 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     if (options.smartCopy)
         return SmartCopyExporter::exportFolder(slidesDir, outputPath, options, progress);
     VideoExportResult result;
-    result.outputPath = outputPath;
     const QDir dir(slidesDir);
+    VideoExportTarget target(outputPath);
     Output out;
 
     auto fail = [&](const QString& message) {
         result.ok = false;
         result.error = message;
         if (out.opened) {
-            // Only remove a file this export started writing (closed first: Windows)
             avio_closep(&out.ctx->pb);
-            out.opened = false;
-            QFile::remove(outputPath);
+            out.opened = false; // target owns and removes only its private staging directory
         }
         return result;
     };
@@ -357,6 +356,9 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         result.cancelled = true;
         return fail(QStringLiteral("Cancelled"));
     };
+
+    if (!target.isValid()) return fail(QStringLiteral("Cannot create temporary output: ") + target.errorString());
+    const QString stagedPath = target.stagedPath();
 
     // --- what to show, and when ---------------------------------------------
     TimelineData timeline;
@@ -423,7 +425,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
 
     // --- output container ------------------------------------------------------
-    int ret = avformat_alloc_output_context2(&out.ctx, nullptr, "mp4", outputPath.toUtf8().constData());
+    int ret = avformat_alloc_output_context2(&out.ctx, nullptr, "mp4", stagedPath.toUtf8().constData());
     if (ret < 0 || !out.ctx) {
         return fail(QStringLiteral("Cannot create MP4 muxer: %1").arg(avErr(ret)));
     }
@@ -616,7 +618,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
 
     // --- open file + header ----------------------------------------------------
-    if ((ret = avio_open(&out.ctx->pb, outputPath.toUtf8().constData(), AVIO_FLAG_WRITE)) < 0) {
+    if ((ret = avio_open(&out.ctx->pb, stagedPath.toUtf8().constData(), AVIO_FLAG_WRITE)) < 0) {
         return fail(QStringLiteral("Cannot write %1: %2").arg(outputPath, avErr(ret)));
     }
     out.opened = true;
@@ -629,7 +631,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
 
     const double videoWeight = wantAudio ? 0.2 : 1.0;
-    auto report = [&](double fraction) { return !progress || progress(std::clamp(fraction, 0.0, 1.0)); };
+    auto report = [&](double fraction) { return !progress || progress(std::clamp(fraction, 0.0, 0.99)); };
 
     // --- encode video (kept in memory: a few MB at most) -----------------------
     std::vector<VideoPacket> videoPackets;
@@ -918,8 +920,38 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return fail(QStringLiteral("Cannot finish MP4: %1").arg(avErr(ret)));
     }
 
+    ret = avio_closep(&out.ctx->pb);
+    out.opened = false;
+    if (ret < 0) return fail(QStringLiteral("Cannot close MP4: %1").arg(avErr(ret)));
+
+    // Reopen the finished file and check every packet before publication.
+    AVFormatContext* verifiedRaw = nullptr;
+    ret = avformat_open_input(&verifiedRaw, stagedPath.toUtf8().constData(), nullptr, nullptr);
+    if (ret < 0) return fail(QStringLiteral("Cannot reopen completed MP4: %1").arg(avErr(ret)));
+    InputPtr verified(verifiedRaw);
+    if ((ret = avformat_find_stream_info(verified.get(), nullptr)) < 0)
+        return fail(QStringLiteral("Cannot read completed MP4: %1").arg(avErr(ret)));
+    const int vi = av_find_best_stream(verified.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    const int ai = av_find_best_stream(verified.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    if (vi < 0 || (wantAudio && ai < 0))
+        return fail(QStringLiteral("Completed MP4 is missing a required stream"));
+    PacketPtr verifyPacket(av_packet_alloc());
+    if (!verifyPacket) return fail(QStringLiteral("Cannot allocate verification packet"));
+    int videoCount = 0, audioCount = 0;
+    while ((ret = av_read_frame(verified.get(), verifyPacket.get())) >= 0) {
+        if (verifyPacket->stream_index == vi) ++videoCount;
+        if (verifyPacket->stream_index == ai) ++audioCount;
+        av_packet_unref(verifyPacket.get());
+        if ((videoCount + audioCount) % 256 == 0 && !report(0.99)) return cancelled();
+    }
+    if (ret != AVERROR_EOF || videoCount != result.frames || (wantAudio && audioCount == 0))
+        return fail(QStringLiteral("Incomplete completed MP4"));
+    verified.reset();
+    if (!report(0.99)) return cancelled();
+    QString publishError;
+    if (!target.publish(result.outputPath, publishError)) return fail(publishError);
     result.ok = true;
     result.durationSeconds = outEnd;
-    report(1.0);
+    if (progress) progress(1.0); // publication is committed; late cancellation must not delete it
     return result;
 }
