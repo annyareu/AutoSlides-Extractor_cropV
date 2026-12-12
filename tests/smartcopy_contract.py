@@ -57,7 +57,7 @@ def fixture(root):
     source = root / "mixed.mp4"
     ffmpeg("-f", "lavfi", "-i",
            "color=red:s=320x180:r=12:d=4[a];testsrc2=s=320x180:r=12:d=4[b];"
-           "color=white:s=320x180:r=12:d=4[c];[a][b][c]concat=n=3:v=1:a=0",
+           "color=white:s=320x180:r=12:d=4[c];[a][b][c]concat=n=3:v=1:a=0,drawbox=x=30:y=30:w=20:h=20:color=white:t=fill:enable='between(t,1.15,1.35)'",
            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high",
            "-pix_fmt", "yuv420p", "-bf", "2", "-g", "12", "-keyint_min", "12",
@@ -135,6 +135,21 @@ def main():
         assert audio_hash(source) == audio_hash(output), "Decoded audio differs"
         print(f"Native Smart Copy: {len(original_frames)} -> {len(output_frames)} frames, "
               "48 original motion frames pixel-identical, duration and decoded audio identical.", flush=True)
+
+        automatic = run([*common, "--output", root / "automatic", "--export-video",
+                         "--video-smart-copy", "--video-auto-motion", "--video-height", "0",
+                         "--video-audio", "copy", "--video-repeat", "0"])
+        ae = next(json.loads(l) for l in automatic.stdout.decode("utf-8").splitlines()
+                  if json.loads(l)["event"] == "video_exported")
+        amap = json.loads(Path(ae["motionMap"]).read_text(encoding="utf-8"))
+        assert amap["reviewed"] is False and amap["provenance"] == "auto_conservative"
+        assert amap["scannedFrames"] == len(original_frames)
+        auto_frames = frame_hashes(Path(ae["path"]))
+        short = {t:h for t,h in original_frames.items() if Fraction(115,100)<=t<=Fraction(135,100)}
+        assert short and all(auto_frames.get(t)==h for t,h in short.items()), "Short event lost"
+        assert all(auto_frames.get(t)==h for t,h in expected.items()), "Automatic motion lost"
+        assert audio_hash(source) == audio_hash(Path(ae["path"]))
+        print("Automatic independent scan: short event + motion pixels, full coverage, unreviewed provenance",flush=True)
 
         # Static Video used to truncate the source when --output was its parent.
         # This is a disposable fixture, never a user's only copy.
