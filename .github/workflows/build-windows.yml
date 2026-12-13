@@ -585,12 +585,15 @@ jobs:
           $readme = @(
             "AutoSlides Extractor - Windows Release"
             "Version: $env:APP_VERSION"
+            "Source: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
             "Built: $(Get-Date -Format o)"
             ""
             "Usage:"
             "1. Extract all files to a folder (keep DLLs next to the .exe)."
             "2. Run AutoSlidesExtractor.exe"
-            "3. Optional CLI: Settings, CLI tab, or run AutoSlidesExtractor.exe --help"
+            "3. Settings: Open INI and Reload INI for manual edits."
+            "4. Optional CLI: Settings, CLI tab, or run AutoSlidesExtractor.exe --help."
+            "5. Optional local scenarios: see scenarios.md."
             ""
             "Notes:"
             "- Portable CI build (not code-signed)."
@@ -604,6 +607,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$pkg/licenses" | Out-Null
           Copy-Item licenses/NOTICE.txt, licenses/GPL-3.0.txt "$pkg/licenses/"
           Copy-Item LICENSE "$pkg/licenses/LICENSE-MIT.txt"
+          Add-Content -LiteralPath "$pkg/licenses/NOTICE.txt" -Encoding UTF8 -Value @(
+            ""
+            "Exact source for this build:"
+            "  https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
+          )
 
           $total = (Get-ChildItem $pkg -Recurse -File | Measure-Object Length -Sum).Sum
           Write-Host "Package files: $((Get-ChildItem $pkg -Recurse -File).Count)"
@@ -650,9 +658,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native scenario contract failed" }
           python tests/recovery_contract.py --exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Native recovery contract failed" }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/checker_contract.ps1
-          if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell checker contract failed" }
-          Copy-Item tools/ASE_check_v6.ps1,tools/START_ASE_check_v6.cmd,docs/scenarios.md -Destination build/package/
+          Copy-Item docs/scenarios.md -Destination build/package/
+
+      - name: Check end-user payload allowlist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path 'build/package').Path
+          $allowedRoot = @('AutoSlidesExtractor.exe','vc_redist.x64.exe','README.txt','scenarios.md','portable.mode')
+          $pluginDirs = @('generic','iconengines','imageformats','networkinformation','platforms','styles','tls')
+          $allowedLicenses = @('licenses/GPL-3.0.txt','licenses/LICENSE-MIT.txt','licenses/NOTICE.txt')
+          foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Force) {
+            $rel = [IO.Path]::GetRelativePath($root, $f.FullName).Replace('\','/')
+            $parts = $rel.Split('/')
+            $ok = $false
+            if ($parts.Length -eq 1) {
+              $ok = ($rel -in $allowedRoot -or $f.Extension -eq '.dll')
+            } elseif ($parts.Length -eq 2) {
+              $ok = (($parts[0] -in $pluginDirs -and $f.Extension -eq '.dll') -or $rel -in $allowedLicenses)
+            }
+            if (-not $ok) { throw "Unexpected or developer-only file in end-user package: $rel" }
+          }
+          foreach ($rel in @('AutoSlidesExtractor.exe','README.txt','scenarios.md','portable.mode') + $allowedLicenses) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $rel) -PathType Leaf)) { throw "Missing user payload: $rel" }
+          }
+          Write-Host 'End-user payload allowlist PASS: no personal diagnostics, test scripts, logs or saved settings.'
 
       - name: Create ZIP archive
         if: inputs.release_archive == true

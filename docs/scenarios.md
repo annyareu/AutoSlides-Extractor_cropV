@@ -1,4 +1,4 @@
-# ASE 2.2.3: local scenarios and verification
+# ASE 2.2.3: settings and local scenarios
 
 All commands use the same portable executable. No cloud model is used. Use a disposable copy for experiments; the standard stages read the source and publish unique results.
 
@@ -31,7 +31,7 @@ An explicit fallback can specify `{"exitCodes":[6],"reasonCodes":["motion_map_mi
 
 Smart Copy automatic mode (`--video-smart-copy --video-auto-motion --video-height 0 --video-audio copy`) decodes all frames on CPU, compares held slides, and retains uncertain GOPs. It saves an unreviewed map; manual review remains separate. It may keep more motion than a human would. Never confuse automatic map coverage with semantic recognition accuracy.
 
-One-click check: run START_ASE_check_v6.cmd with no arguments for the default local video or supply -Exe, -Video, -Output. It checks capabilities, a full CPU/local ML scenario, explicit CUDA with fallback disabled, source hash and logs. A recognized CUDA initialization failure is reported as unavailable; unexpected CUDA or CPU failures are failures. Windows PowerShell 5.1 must still write summary.json after a native process writes stderr and exits nonzero. The CI contract uses synthetic videos and never a private source.
+No diagnostic scripts are required for normal use. Generic regression tests run before the packages are published.
 
 ## Settings
 

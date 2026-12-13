@@ -6,11 +6,11 @@
   <p><strong>Extract clean slide images from lecture and presentation videos with computer vision,<br>pHash cleanup, ML filtering, review tools, cropping, and PDF export.</strong></p>
 
   <p>
-    <a href="https://github.com/bit-admin/AutoSlides-Extractor/releases">
-      <img src="https://img.shields.io/github/v/release/bit-admin/AutoSlides-Extractor?color=blue" alt="Latest release" />
+    <a href="https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess">
+      <img src="https://img.shields.io/badge/Windows-development%20build-blue" alt="Development builds" />
     </a>
     <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-green" alt="Platform" />
-    <img src="https://github.com/bit-admin/AutoSlides-Extractor/actions/workflows/build-windows.yml/badge.svg" alt="Windows build status" />
+    <img src="https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml/badge.svg?branch=roi-next" alt="Windows build status" />
   </p>
   <p>
     <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=c%2B%2B" alt="C++17" />
@@ -48,6 +48,10 @@
 - [License](#license)
 
 ## Overview
+
+This is the independently developed `roi-next` branch of [the original AutoSlides Extractor project](https://github.com/bit-admin/AutoSlides-Extractor). Version 2.2.3 is under development; no new public release has been approved. The current branch is tested on Windows x64. Other platform descriptions are inherited upstream documentation, not acceptance results for this branch.
+
+New in this branch: analysis regions, hybrid Smart Copy video, conservative automatic content verification, local JSON scenarios, resumable processing, and file-based INI settings. See [settings and scenarios](docs/scenarios.md).
 
 AutoSlides Extractor is a native desktop application for turning recorded lectures, online courses, conference talks, screen recordings, and presentation videos into slide images.
 
@@ -121,7 +125,19 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 ### Prebuilt Releases
 
-Download release packages from the [GitHub Releases page](https://github.com/bit-admin/AutoSlides-Extractor/releases).
+For this development branch use the [successful Windows build runs](https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess). Open the newest successful run and use its **Artifacts** section. Choose either the portable ZIP or Setup installer; ordinary users do not need development scripts, diagnostic launchers or source files. A GitHub sign-in may be necessary for artifact downloads.
+
+There is no approved release of this fork yet. The [upstream releases](https://github.com/bit-admin/AutoSlides-Extractor/releases) are the original project, not this branch.
+
+### Repository layout
+
+- `src/`, `resources/`, `CMakeLists.txt`, `vcpkg.json`: program source, embedded models and build configuration.
+- `docs/`: user-facing instructions and images; the settings/scenarios guide covers the new branch.
+- `installer/`, `.github/workflows/`, `tests/`: build, packaging and generic regression tests. Not required to run the installed application.
+- `skills/`: upstream agent/CLI integration documentation. For new scenario contracts use `docs/scenarios.md`.
+- `licenses/`, `LICENSE`: source and bundled-component licence information.
+
+Personal acceptance-test launchers and local test media are not part of this repository's current branch or the standard package.
 
 Available release assets may vary by version. In general:
 
@@ -939,7 +955,7 @@ Optional:
 ### Standard Build
 
 ```bash
-git clone https://github.com/bit-admin/AutoSlides-Extractor.git
+git clone --branch roi-next https://github.com/annyareu/AutoSlides-Extractor_cropV.git
 cd AutoSlides-Extractor
 mkdir build
 cd build

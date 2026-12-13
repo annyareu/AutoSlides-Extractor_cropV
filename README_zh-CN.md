@@ -6,11 +6,11 @@
   <p><strong>从课程、讲座和演示视频中自动提取清晰幻灯片，支持计算机视觉检测、pHash 清理、<br>机器学习过滤、人工复核、无损裁剪和 PDF 导出。</strong></p>
 
   <p>
-    <a href="https://github.com/bit-admin/AutoSlides-Extractor/releases">
-      <img src="https://img.shields.io/github/v/release/bit-admin/AutoSlides-Extractor?color=blue" alt="最新版本" />
+    <a href="https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess">
+      <img src="https://img.shields.io/badge/Windows-development%20build-blue" alt="开发构建" />
     </a>
     <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-green" alt="平台" />
-    <img src="https://github.com/bit-admin/AutoSlides-Extractor/actions/workflows/build-windows.yml/badge.svg" alt="Windows 构建状态" />
+    <img src="https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml/badge.svg?branch=roi-next" alt="Windows 构建状态" />
   </p>
   <p>
     <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=c%2B%2B" alt="C++17" />
@@ -121,7 +121,7 @@ AutoSlides Extractor 是一款原生桌面应用，用于把录播课程、在�
 
 ### 预构建版本
 
-从 [GitHub Releases](https://github.com/bit-admin/AutoSlides-Extractor/releases) 下载发布包。
+此分支 2.2.3 尚在开发中，尚未正式发布。请在[成功的 Windows 构建](https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess)页面打开最新成功的运行，在 Artifacts 区域下载便携 ZIP 或安装程序（可能需要登录 GitHub）。普通用户无需下载测试脚本或源代码。其他平台说明来自上游项目，尚未通过本分支验收。新版设置与场景见 [docs/scenarios.md](docs/scenarios.md)。[上游 Releases](https://github.com/bit-admin/AutoSlides-Extractor/releases) 属于原始项目，而非当前分支。
 
 不同版本的发布资产可能不同，通常包括：
 
@@ -938,7 +938,7 @@ macOS arm64、Windows x64 和 Linux x86-64 上的 Electron 应用可使用单独
 ### 标准构建
 
 ```bash
-git clone https://github.com/bit-admin/AutoSlides-Extractor.git
+git clone --branch roi-next https://github.com/annyareu/AutoSlides-Extractor_cropV.git
 cd AutoSlides-Extractor
 mkdir build
 cd build
