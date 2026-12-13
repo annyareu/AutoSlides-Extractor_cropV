@@ -654,6 +654,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Existing extraction contract failed" }
           python -I tests/smartcopy_contract.py --exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Native Smart Copy contract failed" }
+          python tests/avc_parameter_switch_contract.py --exe $exe
+          if ($LASTEXITCODE -ne 0) { throw "Native changing AVC parameters contract failed" }
           python tests/scenario_contract.py --exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Native scenario contract failed" }
           python tests/recovery_contract.py --exe $exe

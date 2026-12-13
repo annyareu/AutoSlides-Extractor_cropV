@@ -54,6 +54,9 @@ def main():
         report=Path(done["report"]); data=read(report)
         assert len(data["steps"])==4 and all(x["status"] in ("completed","completed_with_warnings") for x in data["steps"].values()),data
         assert any(e.get("event")=="ml_started" for e in data["steps"]["ml"]["events"])
+        ml_done=next(e for e in data["steps"]["ml"]["events"] if e["event"]=="done")
+        actual_slides=len(list(Path(data["outputs"]["ml"]).glob("*.jpg")))+len(list(Path(data["outputs"]["ml"]).glob("*.png")))
+        assert ml_done["slideCount"]==actual_slides, (ml_done,actual_slides)
         video=Path(data["outputs"]["video"])
         motion=read(data["steps"]["video"]["outputs"][1]["path"])
         assert motion["reviewed"] is False and motion["provenance"]=="auto_conservative" and motion["scannedFrames"]==144,motion

@@ -53,7 +53,7 @@ def audio_hash(path):
     return hashlib.sha256(raw).hexdigest()
 
 
-def fixture(root):
+def fixture(root, repeat_headers=False):
     source = root / "mixed.mp4"
     ffmpeg("-f", "lavfi", "-i",
            "color=red:s=320x180:r=12:d=4[a];testsrc2=s=320x180:r=12:d=4[b];"
@@ -61,7 +61,7 @@ def fixture(root):
            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high",
            "-pix_fmt", "yuv420p", "-bf", "2", "-g", "12", "-keyint_min", "12",
-           "-sc_threshold", "0", "-x264-params", "open-gop=0",
+           "-sc_threshold", "0", "-x264-params", "open-gop=0:repeat-headers=1" if repeat_headers else "open-gop=0",
            "-video_track_timescale", "12000", "-c:a", "aac", "-b:a", "96k",
            "-movflags", "+faststart", source)
     return source

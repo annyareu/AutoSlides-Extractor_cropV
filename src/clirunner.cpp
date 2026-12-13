@@ -463,6 +463,8 @@ int CliRunner::run(const QStringList& arguments)
             uninstallSignalHandlers();
             return postRc;
         }
+        // Postprocessing may move or deduplicate images; report live files.
+        slideCount=VideoExporter::slideImagesInOrder(slidesDir).size();
     }
 
     if(cancelRequested()){uninstallSignalHandlers();return cancellationExit();}

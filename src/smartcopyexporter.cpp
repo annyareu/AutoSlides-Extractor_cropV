@@ -22,6 +22,7 @@
 #include <limits>
 #include <QByteArrayView>
 #include <QStringList>
+#include <vector>
 #include <libavutil/macros.h>
 
 extern "C" {
@@ -95,14 +96,90 @@ std::vector<QByteArray> parameters(const AVCodecParameters* p){
     };
     read(d[5]&31,7);require(i<n,"Missing PPS");read(d[i++],8);return sets;
 }
-void checkSourceNals(const std::vector<Nal>& n,const std::vector<QByteArray>& sets){
-    require(std::any_of(n.begin(),n.end(),[](auto x){return x.type()>=1&&x.type()<=5;}),
-            "Access unit contains no coded picture");
-    for(auto x:n)if(x.type()==7||x.type()==8){
-        const QByteArrayView b(reinterpret_cast<const char*>(x.bytes),x.length);
-        require(std::any_of(sets.begin(),sets.end(),[&](const QByteArray& p){return QByteArrayView(p)==b;}),
-                "Source parameter sets change inside the video");
+// Accept a new complete single SPS/PPS pair only at an independent IDR.
+// Screen recordings can change the SPS level/VUI without changing geometry.
+// Never prepend the initial avcC after such a switch.
+struct RbspReader {
+    std::vector<uint8_t> data;
+    size_t pos=0;
+    explicit RbspReader(const QByteArray& nal) {
+        unsigned zeros=0;
+        for(qsizetype i=1;i<nal.size();++i){
+            const auto v=uint8_t(nal.at(i));
+            if(zeros>=2&&v==3){zeros=0;continue;}
+            data.push_back(v);zeros=v==0?zeros+1:0;
+        }
     }
+    unsigned bit(){
+        require(pos/8<data.size(),"Truncated AVC parameter set");
+        const auto v=(data[pos/8]>>(7-pos%8))&1u;++pos;return v;
+    }
+    unsigned ue(){
+        unsigned zeros=0;while(!bit())require(++zeros<=30,"Invalid AVC parameter ID");
+        unsigned value=1;for(unsigned i=0;i<zeros;++i)value=(value<<1)|bit();
+        return value-1;
+    }
+};
+struct PairIds { unsigned sps,pps; };
+PairIds pairIds(const std::vector<QByteArray>& sets){
+    require(sets.size()==2&&!sets[0].isEmpty()&&!sets[1].isEmpty()&&
+            (uint8_t(sets[0][0])&31)==7&&(uint8_t(sets[1][0])&31)==8,
+            "Changing AVC configuration requires one SPS followed by one PPS");
+    RbspReader sps(sets[0]),pps(sets[1]);for(int i=0;i<24;++i)sps.bit();
+    const auto sid=sps.ue(),pid=pps.ue(),referenced=pps.ue();
+    require(sid<=31&&pid<=255&&referenced==sid,"Invalid AVC SPS/PPS relationship");
+    return {sid,pid};
+}
+struct ParameterState {
+    std::vector<QByteArray> active;
+    bool switched=false;
+    explicit ParameterState(const std::vector<QByteArray>& initial):active(initial){}
+    void inspect(const std::vector<Nal>& n,bool output=false){
+        bool picture=false,headerAfterPicture=false,different=false;
+        std::vector<QByteArray> present;
+        for(auto x:n){
+            const int type=x.type();
+            if(type>=1&&type<=5)picture=true;
+            if(type!=7&&type!=8)continue;
+            headerAfterPicture=headerAfterPicture||picture;
+            QByteArray b(reinterpret_cast<const char*>(x.bytes),x.length);
+            different=different||std::find(active.begin(),active.end(),b)==active.end();
+            if(std::find(present.begin(),present.end(),b)==present.end())present.push_back(std::move(b));
+        }
+        require(picture,"Access unit contains no coded picture");
+        if(!different)return;
+        require(hasType(n,5)&&!headerAfterPicture,
+                "AVC configuration changes outside an independent IDR");
+        const auto old=pairIds(active),next=pairIds(present);
+        // Original source must replace the same IDs. The AVC3 output may
+        // alternate between the still encoder's IDs and the source's IDs.
+        require(output||(old.sps==next.sps&&old.pps==next.pps),
+                "Changing AVC parameter-set identifiers unsupported");
+        active=std::move(present);switched=true;
+    }
+    QByteArray headers()const{
+        QByteArray b;for(const auto& n:active)
+            appendNal(b,reinterpret_cast<const uint8_t*>(n.constData()),int(n.size()));
+        return b;
+    }
+};
+void verifyDecodedClock(const QString& path,const std::vector<Time>& expected,
+                        int width,int height,const AVRational tb,
+                        const VideoExporter::ProgressFn& progress){
+    HardwareDecoder decoder;
+    require(decoder.openVideo(path.toUtf8().toStdString(),false,false),"Cannot decode switched AVC configuration");
+    std::vector<Time> ordered;ordered.reserve(expected.size());
+    for(auto t:expected)ordered.push_back(av_rescale_q(t,tb,AVRational{1,1000000}));
+    std::sort(ordered.begin(),ordered.end());
+    size_t count=0;
+    const bool ok=decoder.scanMotionFrames([&](const cv::Mat& frame,qint64 t){
+        if(count>=ordered.size()||std::abs(t-ordered[count])>1||
+           frame.empty()||frame.cols!=std::min(width,32)||
+           frame.rows!=std::max(1,int(std::llround(double(height)*std::min(width,32)/width))))return false;
+        ++count;if(count%128==0&&progress&&!progress(double(count)/ordered.size()))return false;
+        return true;
+    },32);
+    require(ok&&count==ordered.size(),"Switched AVC stream failed complete decode/timestamp verification");
 }
 struct Digest {
     QCryptographicHash hash{QCryptographicHash::Sha256};
@@ -121,8 +198,13 @@ struct Digest {
         size_t size=0;const uint8_t* skip=av_packet_get_side_data(&p,AV_PKT_DATA_SKIP_SAMPLES,&size);
         if(skip&&size>=10)bytes(skip,10);else hash.addData("no-skip:");
     }
-    void video(const AVPacket& p,const std::vector<Nal>& n){
-        stamp(p);for(auto x:n)if(x.type()!=7&&x.type()!=8&&x.type()!=9)bytes(x.bytes,x.length);
+    void video(const AVPacket& p,const std::vector<Nal>& n,const ParameterState* state=nullptr){
+        stamp(p);
+        if(state){
+            hash.addData(QByteArray::number(state->active.size())+":");
+            for(const auto& set:state->active)bytes(reinterpret_cast<const uint8_t*>(set.constData()),int(set.size()));
+        }
+        for(auto x:n)if(x.type()!=7&&x.type()!=8&&x.type()!=9)bytes(x.bytes,x.length);
     }
 };
 bool equalDigest(Digest& a,Digest& b){return a.count==b.count&&a.hash.result()==b.hash.result();}
@@ -251,7 +333,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         }else require(options.motionMapPath.isEmpty(),"Choose automatic analysis OR reviewed motion map");
         std::vector<SmartPlan::Range> keep;
         const auto params=parameters(p);
-        QByteArray headers;for(const auto& n:params)appendNal(headers,reinterpret_cast<const uint8_t*>(n.constData()),int(n.size()));
+        ParameterState sourceState(params);
         std::vector<SmartPlan::Packet> stamps;
         Packet packet(av_packet_alloc());require(bool(packet),"Cannot allocate packet");
         int ret=0;
@@ -259,7 +341,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             if(packet->stream_index==vi){
                 require(!av_packet_get_side_data(packet.get(),AV_PKT_DATA_NEW_EXTRADATA,nullptr)&&
                         !av_packet_get_side_data(packet.get(),AV_PKT_DATA_PARAM_CHANGE,nullptr),"Changing AVC configuration unsupported");
-                const auto n=avccNals(packet->data,packet->size);checkSourceNals(n,params);
+                const auto n=avccNals(packet->data,packet->size);sourceState.inspect(n);
                 const bool idr=hasType(n,5);
                 require(!idr||(packet->flags&AV_PKT_FLAG_KEY),"Unmarked IDR");
                 require(packet->pts!=AV_NOPTS_VALUE&&packet->dts!=AV_NOPTS_VALUE,"Missing video timestamp");
@@ -300,6 +382,11 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             slideTimes[t]=index;
         }
         require(!stamps.empty(),"Source contains no video packets");
+        const bool switching=sourceState.switched;
+        if(switching&&!options.autoMotion){
+            std::vector<Time> pts;for(const auto& stamp:stamps)pts.push_back(stamp.pts);
+            verifyDecodedClock(source,pts,p->width,p->height,tb,[&](double){report(.1);return true;});
+        }
         if(options.autoMotion){
             HardwareDecoder decoder;
             require(decoder.openVideo(source.toUtf8().toStdString(),false,false),"Cannot open CPU independent content verifier");
@@ -386,6 +473,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         require(input->nb_streams==in->nb_streams,"Source streams changed");
         Packet encoded(av_packet_alloc());require(bool(encoded),"Cannot allocate output packet");
         size_t k=0,frameIndex=0;
+        ParameterState copyState(params);
         while((ret=av_read_frame(input.get(),packet.get()))>=0){
             const unsigned stream=unsigned(packet->stream_index);
             require(stream<original.size(),"Unexpected stream");
@@ -395,17 +483,18 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             }else{
                 require(frameIndex<stamps.size(),"Source grew during scan");
                 const auto stamp=stamps[frameIndex++];
+                const auto n=avccNals(packet->data,packet->size);
+                copyState.inspect(n);
                 require(packet->pts==stamp.pts&&packet->dts==stamp.dts&&packet->duration==stamp.duration,
                         "Source timestamps changed");
                 if(k<plan.entries.size()&&packet->dts==plan.entries[k].dts){
                     const auto e=plan.entries[k++];
                     QByteArray bytes;
                     if(e.copy){
-                        const auto n=avccNals(packet->data,packet->size);
-                        original[stream]->video(*packet,n);
-                        // AVC3 permits parameter-set switches. Restore the original
-                        // decoder state at each IDR following any encoded stills.
-                        if(stamp.idr)bytes=headers;
+                        original[stream]->video(*packet,n,switching?&copyState:nullptr);
+                        // Restore the configuration active in THIS source GOP,
+                        // even when an earlier GOP was replaced by stills.
+                        if(stamp.idr)bytes=copyState.headers();
                         bytes.append(reinterpret_cast<const char*>(packet->data),packet->size);
                     }else{
                         bytes=still->encode(QDir(slidesDir).filePath(images.at(e.slide)),e.slide,e.pts);
@@ -442,6 +531,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             finalHashes[i]=std::make_unique<Digest>();
         }
         k=0;
+        ParameterState verifiedState(params);
         while((ret=av_read_frame(check.get(),packet.get()))>=0){
             const unsigned stream=unsigned(packet->stream_index);
             require(stream<finalHashes.size(),"Unexpected output stream");
@@ -450,9 +540,10 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                 const auto e=plan.entries[k++];
                 require(packet->pts==e.pts&&packet->dts==e.dts,"Output video PTS/DTS changed");
                 const auto n=avccNals(packet->data,packet->size);
-                if(e.copy)finalHashes[stream]->video(*packet,n);
+                if(switching)verifiedState.inspect(n,true);
+                if(e.copy)finalHashes[stream]->video(*packet,n,switching?&verifiedState:nullptr);
                 else require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Output still missing independent headers");
-                if(k%256==0)report(.75+.24*double(k)/plan.entries.size());
+                if(k%256==0)report(.75+(switching?.12:.24)*double(k)/plan.entries.size());
             }else finalHashes[stream]->audio(*packet);
             av_packet_unref(packet.get());
         }
@@ -463,6 +554,11 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             if(check->streams[i]->start_time!=in->streams[i]->start_time||check->streams[i]->duration!=in->streams[i]->duration)throw std::runtime_error(QString("Copied audio stream clock differs: source %1/%2, result %3/%4").arg(in->streams[i]->start_time).arg(in->streams[i]->duration).arg(check->streams[i]->start_time).arg(check->streams[i]->duration).toStdString());
         }
         check.reset();
+        if(switching){
+            std::vector<Time> pts;for(const auto& e:plan.entries)pts.push_back(e.pts);
+            verifyDecodedClock(stagedPath,pts,p->width,p->height,tb,[&](double f){report(.87+.12*f);return true;});
+            result.warnings<<QStringLiteral("Independent IDR parameter-set changes preserved; active headers, coded packets and full output decode verified.");
+        }
         require(MotionMap::identity(source,id.value("durationUs").toInteger())==id,"Source changed during export");
         report(.99);
         QString publishError;
