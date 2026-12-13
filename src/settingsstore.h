@@ -11,34 +11,50 @@
 
 // Explicit file-based settings. Never fall back to the old registry.
 namespace SettingsStore {
-inline QString chooseFile(const QString& portableDir, const QString& userDir)
+enum class Mode { Portable, Installed };
+
+inline Mode directoryMode(const QString& executableDir, Mode defaultMode)
 {
-    if (!portableDir.isEmpty()) {
-        const QString path = QDir(portableDir).filePath(QStringLiteral("settings.ini"));
-        // Respect an existing local file even if its permissions have changed.
-        if (QFileInfo::exists(path))
-            return path;
-        QTemporaryFile probe(QDir(portableDir).filePath(QStringLiteral(".settings-write-XXXXXX")));
-        if (probe.open())
-            return path;
-    }
+    const QDir dir(executableDir);
+    // Installed marker wins if an old portable folder was installed over.
+    if (QFileInfo::exists(dir.filePath("installed.mode"))) return Mode::Installed;
+    if (QFileInfo::exists(dir.filePath("portable.mode"))) return Mode::Portable;
+    return defaultMode;
+}
+
+inline QString chooseFile(const QString& portableDir, const QString& userDir, Mode mode)
+{
+    // Never switch configuration stores after a permission failure.
+    if (mode == Mode::Portable)
+        return QDir(portableDir).filePath("settings.ini");
     QDir().mkpath(userDir);
-    return QDir(userDir).filePath(QStringLiteral("settings.ini"));
+    return QDir(userDir).filePath("settings.ini");
+}
+
+inline Mode activeMode()
+{
+#ifdef Q_OS_WIN
+    return directoryMode(QCoreApplication::applicationDirPath(), Mode::Portable);
+#else
+    return directoryMode(QCoreApplication::applicationDirPath(), Mode::Installed);
+#endif
+}
+
+inline QString modeName()
+{
+    if (!qEnvironmentVariable("ASE_SETTINGS_FILE").isEmpty()) return "Explicit file";
+    return activeMode() == Mode::Portable ? "Portable" : "Installed / user settings";
 }
 
 inline QString filePath()
 {
     static const QString path = [] {
-        const auto snapshot=qEnvironmentVariable("ASE_SETTINGS_FILE");
-        if(!snapshot.isEmpty()&&QFileInfo(snapshot).isFile())return QFileInfo(snapshot).absoluteFilePath();
-        QString portableDir;
-#ifdef Q_OS_WIN
-        portableDir = QCoreApplication::applicationDirPath();
-#endif
+        const auto snapshot = qEnvironmentVariable("ASE_SETTINGS_FILE");
+        if (!snapshot.isEmpty()) return QFileInfo(snapshot).absoluteFilePath();
         QString userDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
         if (userDir.isEmpty())
-            userDir = QDir::home().filePath(QStringLiteral(".config/AutoSlidesExtractor"));
-        return chooseFile(portableDir, userDir);
+            userDir = QDir::home().filePath(".config/AutoSlidesExtractor");
+        return chooseFile(QCoreApplication::applicationDirPath(), userDir, activeMode());
     }();
     return path;
 }
@@ -58,6 +74,21 @@ inline QMap<QString, QVariant> values(QSettings& settings)
     for (const QString& key : settings.allKeys())
         result.insert(key, settings.value(key));
     return result;
+}
+
+// ConfigManager owns the ordinary settings and exclusions; independent export
+// dialogs own export/* keys. Normalize scalar values across INI reloads.
+inline QMap<QString, QString> editableValues(QSettings& settings)
+{
+    QMap<QString, QString> result;
+    for (const auto& key : settings.allKeys())
+        if (!key.startsWith("export/")) result.insert(key, settings.value(key).toString());
+    return result;
+}
+
+inline bool unchanged(QSettings& settings, const QMap<QString, QString>& expected)
+{
+    return sync(settings) && editableValues(settings) == expected;
 }
 
 inline void setValues(QSettings& settings, const QMap<QString, QVariant>& entries)

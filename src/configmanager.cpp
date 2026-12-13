@@ -67,6 +67,7 @@ ConfigManager::ConfigManager(QObject *parent)
     : QObject(parent)
 {
     m_settings = new QSettings(settingsFilePath(), QSettings::IniFormat, this);
+    acceptCurrentSettings();
 }
 
 QString ConfigManager::settingsFilePath()
@@ -76,7 +77,7 @@ QString ConfigManager::settingsFilePath()
 
 bool ConfigManager::importSettings(const QString& path)
 {
-    return SettingsStore::importFile(*m_settings, path);
+    return SettingsStore::importFile(*m_settings, path) && acceptCurrentSettings();
 }
 
 bool ConfigManager::exportSettings(const QString& path)
@@ -103,12 +104,32 @@ bool ConfigManager::exportSettings(const QString& path)
 bool ConfigManager::clearSettings()
 {
     m_settings->clear();
-    return SettingsStore::sync(*m_settings);
+    return acceptCurrentSettings();
+}
+
+bool ConfigManager::acceptCurrentSettings()
+{
+    m_snapshotValid = SettingsStore::sync(*m_settings);
+    if (m_snapshotValid) m_loadedSettings = SettingsStore::editableValues(*m_settings);
+    return m_snapshotValid;
+}
+
+bool ConfigManager::canSaveSettings()
+{
+    if (m_snapshotValid && SettingsStore::unchanged(*m_settings, m_loadedSettings)) return true;
+    qWarning() << "Settings changed externally or cannot be read; refusing to overwrite:" << settingsFilePath();
+    return false;
+}
+
+bool ConfigManager::canReloadSettings()
+{
+    return QFileInfo(settingsFilePath()).isFile() && SettingsStore::sync(*m_settings)
+        && m_settings->value("formatVersion", 1).toInt() == 1;
 }
 
 AppConfig ConfigManager::loadConfig()
 {
-    SettingsStore::sync(*m_settings);
+    acceptCurrentSettings();
     AppConfig config;
 
     config.outputDirectory = m_settings->value(KEY_OUTPUT_DIR, config.outputDirectory).toString();
@@ -167,6 +188,7 @@ AppConfig ConfigManager::loadConfig()
 
 bool ConfigManager::saveConfig(const AppConfig& config)
 {
+    if (!canSaveSettings()) return false;
     m_settings->setValue(QStringLiteral("formatVersion"), 1);
     m_settings->setValue(KEY_OUTPUT_DIR, config.outputDirectory);
     m_settings->setValue(KEY_FRAME_INTERVAL, config.frameInterval);
@@ -210,7 +232,7 @@ bool ConfigManager::saveConfig(const AppConfig& config)
 
     // Application trash settings are hardcoded, no need to save them
 
-    return SettingsStore::sync(*m_settings);
+    return acceptCurrentSettings();
 }
 
 double ConfigManager::getSSIMThreshold(SSIMPreset preset, double customValue)
@@ -296,6 +318,7 @@ QList<ExclusionEntry> ConfigManager::loadExclusionList()
 
 bool ConfigManager::saveExclusionList(const QList<ExclusionEntry>& exclusionList)
 {
+    if (!canSaveSettings()) return false;
     // Clear existing list
     int oldSize = m_settings->value(KEY_EXCLUSION_LIST_SIZE, 0).toInt();
     for (int i = 0; i < oldSize; i++) {
@@ -316,6 +339,6 @@ bool ConfigManager::saveExclusionList(const QList<ExclusionEntry>& exclusionList
         m_settings->setValue(hashKey, exclusionList[i].hashHex);
     }
 
-    return SettingsStore::sync(*m_settings);
+    return acceptCurrentSettings();
 }
 #endif

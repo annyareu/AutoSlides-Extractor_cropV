@@ -13,12 +13,22 @@ int main(int argc, char** argv)
     QDir dir(root.path());
     CHECK(dir.mkdir("portable-a"));
     CHECK(dir.mkdir("portable-b"));
-    const QString a = SettingsStore::chooseFile(dir.filePath("portable-a"), dir.filePath("user"));
-    const QString b = SettingsStore::chooseFile(dir.filePath("portable-b"), dir.filePath("user"));
+    using Mode = SettingsStore::Mode;
+    const auto pa = dir.filePath("portable-a");
+    const auto pb = dir.filePath("portable-b");
+    const auto user = dir.filePath("user");
+    const QString a = SettingsStore::chooseFile(pa, user, Mode::Portable);
+    const QString b = SettingsStore::chooseFile(pb, user, Mode::Portable);
     CHECK(a != b);
     CHECK(a == dir.filePath("portable-a/settings.ini"));
-    CHECK(SettingsStore::chooseFile(dir.filePath("missing"), dir.filePath("user"))
-          == dir.filePath("user/settings.ini"));
+    // A missing/unwritable portable location never chooses a user settings file.
+    CHECK(SettingsStore::chooseFile(dir.filePath("missing"), user, Mode::Portable)
+          == dir.filePath("missing/settings.ini"));
+    CHECK(SettingsStore::chooseFile(pa, user, Mode::Installed) == dir.filePath("user/settings.ini"));
+    { QFile marker(QDir(pa).filePath("portable.mode")); CHECK(marker.open(QIODevice::WriteOnly)); }
+    CHECK(SettingsStore::directoryMode(pa, Mode::Installed) == Mode::Portable);
+    { QFile marker(QDir(pa).filePath("installed.mode")); CHECK(marker.open(QIODevice::WriteOnly)); }
+    CHECK(SettingsStore::directoryMode(pa, Mode::Portable) == Mode::Installed);
     {
         QSettings settings(a, QSettings::IniFormat);
         settings.setValue("formatVersion", 1);
@@ -44,6 +54,17 @@ int main(int argc, char** argv)
     { QSettings bad(invalid, QSettings::IniFormat); bad.setValue("unrelated", 1); CHECK(SettingsStore::sync(bad)); }
     CHECK(!SettingsStore::importFile(second, invalid));
     CHECK(second.value("export/video/audioMode").toString() == "copy");
+    const auto snapshot = SettingsStore::editableValues(second);
+    { QSettings manual(b, QSettings::IniFormat);
+      manual.setValue("export/video/crf", 27);
+      CHECK(SettingsStore::sync(manual)); }
+    CHECK(SettingsStore::unchanged(second, snapshot)); // separate export settings
+    { QSettings manual(b, QSettings::IniFormat);
+      manual.setValue("outputDirectory", "D:/manual change");
+      CHECK(SettingsStore::sync(manual)); }
+    CHECK(!SettingsStore::unchanged(second, snapshot)); // stale writer must refuse
+    CHECK(second.value("outputDirectory").toString() == "D:/manual change");
+    CHECK(SettingsStore::unchanged(second, SettingsStore::editableValues(second)));
     second.clear();
     CHECK(SettingsStore::sync(second));
     CHECK(!second.contains("export/video/crf"));

@@ -75,7 +75,14 @@ Section "AutoSlides Extractor (required)" SecCore
   SetOutPath $INSTDIR
 
   ; Copy application files
-  File /r "files\*.*"
+  File /r /x "portable.mode" /x "settings.ini" "files\*.*"
+  ; Explicit installed mode: independent of installation folder permissions.
+  ClearErrors
+  FileOpen $0 "$INSTDIR\installed.mode" w
+  IfErrors 0 +2
+    Abort "Cannot create installed-mode marker."
+  FileWrite $0 "installed$\r$\n"
+  FileClose $0
 
   ; Write the installation path into the registry
   WriteRegStr HKLM "Software\AutoSlidesExtractor" "Install_Dir" "$INSTDIR"

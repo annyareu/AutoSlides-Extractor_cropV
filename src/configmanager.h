@@ -6,6 +6,7 @@
 #include <QString>
 #include <QDir>
 #include <QList>
+#include <QMap>
 
 enum class SSIMPreset {
     Strict,
@@ -145,6 +146,7 @@ public:
     bool importSettings(const QString& path);
     bool exportSettings(const QString& path);
     bool clearSettings();
+    bool canReloadSettings();
 
     /**
      * Load configuration from persistent storage
@@ -196,6 +198,10 @@ public:
 
 private:
     QSettings* m_settings;
+    QMap<QString, QString> m_loadedSettings;
+    bool m_snapshotValid = false;
+    bool acceptCurrentSettings();
+    bool canSaveSettings();
 
     // Configuration keys
     static const QString KEY_OUTPUT_DIR;

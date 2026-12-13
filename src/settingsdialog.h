@@ -52,6 +52,8 @@ private slots:
     void onRestoreDefaultsClicked();
     void onImportSettings();
     void onExportSettings();
+    void onOpenSettingsFile();
+    void onReloadSettingsFile();
 
 private:
     void setupUI();

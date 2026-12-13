@@ -1,4 +1,6 @@
 #include "settingsdialog.h"
+#include "settingsstore.h"
+#include <QProcess>
 #include "clitab.h"
 #include "autocroptab.h"
 #include "processingtab.h"
@@ -69,8 +71,9 @@ void SettingsDialog::setupUI()
     setupAutoCropTab();
     setupCLITab();
 
-    auto* settingsPath = new QLabel(QString("Settings file: %1").arg(
-        QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
+    auto* settingsPath = new QLabel(QString("Settings (%1): %2").arg(
+        SettingsStore::modeName(), QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
+    settingsPath->setTextFormat(Qt::PlainText);
     settingsPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     settingsPath->setWordWrap(true);
     m_mainLayout->addWidget(settingsPath);
@@ -78,8 +81,16 @@ void SettingsDialog::setupUI()
     auto* importButton = new QPushButton("Import INI...", this);
     auto* exportButton = new QPushButton("Export INI...", this);
     exportButton->setToolTip("Export saved settings. Apply changes first.");
+    auto* openButton = new QPushButton("Open INI", this);
+    openButton->setToolTip("Open the actual settings file in the default editor, not its folder.");
+    auto* reloadButton = new QPushButton("Reload INI", this);
+    reloadButton->setToolTip("Read saved manual edits into the application.");
+    fileRow->addWidget(openButton);
+    fileRow->addWidget(reloadButton);
     fileRow->addWidget(importButton);
     fileRow->addWidget(exportButton);
+    connect(openButton, &QPushButton::clicked, this, &SettingsDialog::onOpenSettingsFile);
+    connect(reloadButton, &QPushButton::clicked, this, &SettingsDialog::onReloadSettingsFile);
     fileRow->addStretch();
     m_mainLayout->addLayout(fileRow);
     connect(importButton, &QPushButton::clicked, this, &SettingsDialog::onImportSettings);
@@ -184,7 +195,8 @@ bool SettingsDialog::applySettings()
     if (!m_configManager->saveConfig(m_config) ||
         !m_configManager->saveExclusionList(m_postProcessingTab->exclusionList())) {
         QMessageBox::warning(this, "Settings", "Cannot save settings to:\n" +
-                             ConfigManager::settingsFilePath());
+                             ConfigManager::settingsFilePath() +
+                             "\nIf the file was changed manually, use Reload INI before applying.");
         return false;
     }
     m_originalConfig = m_config;
@@ -259,4 +271,35 @@ void SettingsDialog::onExportSettings()
         QDir::home().filePath("AutoSlides-settings.ini"), "INI settings (*.ini)");
     if (!path.isEmpty() && !m_configManager->exportSettings(path))
         QMessageBox::warning(this, "Settings", "Cannot export the settings file.");
+}
+
+void SettingsDialog::onOpenSettingsFile()
+{
+    const QString path = ConfigManager::settingsFilePath();
+    if (!QFileInfo(path).isFile()) {
+        QMessageBox::warning(this, "Settings", "Settings file does not exist. Use Apply or Restore Defaults to create it:\n" + path);
+        return;
+    }
+    // Same semantics as PowerShell Invoke-Item -LiteralPath.
+    bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+#ifdef Q_OS_WIN
+    if (!opened) opened = QProcess::startDetached("notepad.exe", QStringList{QDir::toNativeSeparators(path)});
+#endif
+    if (!opened) QMessageBox::warning(this, "Settings", "Cannot open settings file:\n" + path);
+}
+
+void SettingsDialog::onReloadSettingsFile()
+{
+    if (QMessageBox::question(this, "Reload INI",
+            "Read the current settings file and discard unsaved changes in this dialog?") != QMessageBox::Yes)
+        return;
+    if (!m_configManager->canReloadSettings()) {
+        QMessageBox::warning(this, "Settings", "Cannot read this settings file or its format is unsupported.");
+        return;
+    }
+    m_config = m_configManager->loadConfig();
+    m_originalConfig = m_config;
+    m_postProcessingTab->setExclusionList(m_configManager->loadExclusionList());
+    updateUIFromConfig();
+    emit configApplied();
 }

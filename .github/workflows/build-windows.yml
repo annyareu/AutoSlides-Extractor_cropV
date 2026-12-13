@@ -367,6 +367,7 @@ jobs:
           if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Copy-Item $exeSrc "$pkg/AutoSlidesExtractor.exe"
+          Set-Content -LiteralPath "$pkg/portable.mode" -Value "portable" -Encoding ascii
           $exe = (Resolve-Path "$pkg/AutoSlidesExtractor.exe").Path
 
           # --- Qt ---
@@ -649,7 +650,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native scenario contract failed" }
           python tests/recovery_contract.py --exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Native recovery contract failed" }
-          Copy-Item tools/ASE_check_v5.ps1,tools/START_ASE_check_v5.cmd,docs/scenarios.md -Destination build/package/
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/checker_contract.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell checker contract failed" }
+          Copy-Item tools/ASE_check_v6.ps1,tools/START_ASE_check_v6.cmd,docs/scenarios.md -Destination build/package/
 
       - name: Create ZIP archive
         if: inputs.release_archive == true
