@@ -780,35 +780,7 @@ JSON 模式每行输出一个紧凑 JSON 对象，适合 `child_process.spawn`�
 
 ## AI Agent 技能
 
-仓库附带一个 [agent skill](skills/autoslides-extractor/SKILL.md)，用于让 AI 编程助手（Claude Code、Codex 以及其他支持 `SKILL.md` 技能的 agent）知道如何找到 CLI、根据“把这节课转成 PDF”之类的请求选择参数、以 `--json` 运行并汇报结果。
-
-请先安装应用和 CLI wrapper（见 [安装 wrapper](#安装-wrapper)），然后把下面的提示词复制给你的 agent：
-
-```text
-请帮我安装 AutoSlides Extractor 的 agent skill。
-1. 在你的用户级技能目录中创建名为 "autoslides-extractor" 的文件夹
-   （Claude Code：~/.claude/skills/，Codex：~/.codex/skills/；其他 agent
-   请使用它加载技能的目录）。
-2. 把下面两个文件下载到该文件夹中，并保持目录结构：
-   https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor/SKILL.md
-   https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor/references/cli-reference.md
-   -> autoslides-extractor/SKILL.md 和 autoslides-extractor/references/cli-reference.md
-3. 运行 `SlidesExtractor --version`（Windows：`SlidesExtractor.bat --version`）
-   确认 CLI 可用。如果找不到，请按 SKILL.md 中的说明查找应用可执行文件，并告诉我结果。
-4. 告诉我技能安装在哪里，以及是否需要重启你才能加载它。
-```
-
-也可以手动安装（macOS / Linux，以 Claude Code 路径为例）：
-
-```bash
-dir=~/.claude/skills/autoslides-extractor
-base=https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor
-mkdir -p "$dir/references"
-curl -fsSL "$base/SKILL.md" -o "$dir/SKILL.md"
-curl -fsSL "$base/references/cli-reference.md" -o "$dir/references/cli-reference.md"
-```
-
-安装后可以直接对 agent 说：“把 ~/Lectures/week3.mp4 的幻灯片提取出来并生成 PDF”，或“把这个文件夹里的每个视频都转成带 Opus 音频的幻灯片视频”。
+本分支请使用[本地设置与场景指南](docs/scenarios.md)以及程序的 `--cli --capabilities` 和 `--help`。普通使用无需安装额外技能或下载上游文件。原始项目的 agent skill 保留在 `skills/` 中作为兼容性参考，不属于 Windows 安装包，也不描述新版场景执行器。
 
 ## 输出文件与元数据
 

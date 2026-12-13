@@ -796,36 +796,7 @@ Boolean values accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, and `off`.
 
 ## AI Agent Skill
 
-The repository ships an [agent skill](skills/autoslides-extractor/SKILL.md) that teaches AI coding agents (Claude Code, Codex and other agents that load `SKILL.md` skills) how to find the CLI, pick the right flags for a request such as "turn this lecture into a PDF", run it with `--json`, and report the result.
-
-Install the app and the CLI wrapper first (see [Install The Wrapper](#install-the-wrapper)), then copy this prompt into your agent:
-
-```text
-Install the AutoSlides Extractor agent skill for me.
-1. Create a folder named "autoslides-extractor" in your user-level skills directory
-   (Claude Code: ~/.claude/skills/, Codex: ~/.codex/skills/; for any other agent,
-   use the directory it loads skills from).
-2. Download these two files into it, keeping the folder structure:
-   https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor/SKILL.md
-   https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor/references/cli-reference.md
-   -> autoslides-extractor/SKILL.md and autoslides-extractor/references/cli-reference.md
-3. Check that the CLI works by running `SlidesExtractor --version` (Windows:
-   `SlidesExtractor.bat --version`). If it is not found, look for the app
-   executable as described in SKILL.md and tell me what you found.
-4. Tell me where the skill was installed and whether I need to restart you to load it.
-```
-
-Or install it by hand (macOS / Linux, Claude Code path shown):
-
-```bash
-dir=~/.claude/skills/autoslides-extractor
-base=https://raw.githubusercontent.com/bit-admin/AutoSlides-Extractor/main/skills/autoslides-extractor
-mkdir -p "$dir/references"
-curl -fsSL "$base/SKILL.md" -o "$dir/SKILL.md"
-curl -fsSL "$base/references/cli-reference.md" -o "$dir/references/cli-reference.md"
-```
-
-Afterwards, ask the agent things like "extract the slides from ~/Lectures/week3.mp4 and make a PDF" or "turn every video in this folder into a slides video with Opus audio".
+For this branch, use the [local settings and scenario guide](docs/scenarios.md) and the executable's `--cli --capabilities` and `--help` output. No separate skill installation or upstream download is needed for normal use. The original project's agent skill remains in `skills/` for upstream compatibility reference; it does not document the new scenario runner and is not included in the Windows package.
 
 ## Output Files And Metadata
 
