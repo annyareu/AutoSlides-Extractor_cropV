@@ -81,7 +81,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Read app version from CMakeLists.txt
         id: version
@@ -119,7 +119,7 @@ jobs:
 
       - name: Restore vcpkg binary packages
         id: restore-vcpkg-bin
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ github.workspace }}/vcpkg-bincache
           # Cache entries are immutable, so each run that builds packages saves a
@@ -185,7 +185,7 @@ jobs:
       - name: Save vcpkg binary package cache
         if: success() && steps.vcpkg-install.outputs.did_build == 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ github.workspace }}/vcpkg-bincache
           key: vcpkg-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('vcpkg.json', format('installer/vcpkg-triplets/{0}.cmake', env.VCPKG_TRIPLET)) }}-g2-${{ github.run_id }}
@@ -196,7 +196,7 @@ jobs:
 
       - name: Restore ONNX Runtime
         id: restore-onnx
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vendor/${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}
           key: onnx-${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}-nuget-${{ hashFiles('installer/onnxruntime.json', 'installer/fetch-onnxruntime.py') }}
@@ -216,7 +216,7 @@ jobs:
 
       - name: Save ONNX Runtime cache
         if: success() && steps.restore-onnx.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: vendor/${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}
           key: onnx-${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}-nuget-${{ hashFiles('installer/onnxruntime.json', 'installer/fetch-onnxruntime.py') }}
@@ -355,7 +355,7 @@ jobs:
           echo "Verify OK"
 
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-macOS-arm64
           path: build/AutoSlides.Extractor-*-macOS-arm64.dmg

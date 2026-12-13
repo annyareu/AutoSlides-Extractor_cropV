@@ -32,7 +32,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+
+      - name: Reject deprecated Node action versions
+        shell: python
+        run: |
+          import pathlib, re
+          minimum = {"actions/checkout": 5, "actions/cache": 5,
+                     "actions/cache/restore": 5, "actions/cache/save": 5,
+                     "actions/upload-artifact": 6, "actions/download-artifact": 7,
+                     "actions/setup-python": 6, "softprops/action-gh-release": 3}
+          failures = []
+          for path in pathlib.Path(".github").rglob("*"):
+              if path.suffix not in (".yml", ".yaml"):
+                  continue
+              for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                  m = re.search(r"^\s*(?:-\s*)?uses:\s*([^\s@]+)@v(\d+)\b", line)
+                  if m and (m[1] == "ilammy/msvc-dev-cmd" or
+                            (m[1] in minimum and int(m[2]) < minimum[m[1]])):
+                      failures.append(f"{path}:{number}: {m[0].strip()}")
+                  if re.search(r"^\s*using:\s*['\"]?node(?:12|16|20)\b", line):
+                      failures.append(f"{path}:{number}: {line.strip()}")
+          if failures:
+              raise SystemExit("Deprecated Node action references:\n" + "\n".join(failures))
+          print("Node runtime migration guard PASS")
 
       - name: Check version numbers agree
         shell: python
@@ -123,7 +146,7 @@ jobs:
     env:
       ACTIONLINT_VERSION: "1.7.12"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: actionlint
         run: |

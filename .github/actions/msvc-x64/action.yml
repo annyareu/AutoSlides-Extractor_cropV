@@ -1,0 +1,33 @@
+name: Initialize MSVC x64
+description: Initialize Visual Studio Developer PowerShell using installed Microsoft tools, without a JavaScript action.
+runs:
+  using: composite
+  steps:
+    - name: Load Visual Studio developer environment
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'vswhere.exe not found' }
+        $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+        if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'Visual Studio with MSVC x64 tools not found' }
+        $launch = Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1'
+        if (-not (Test-Path -LiteralPath $launch -PathType Leaf)) { throw 'Visual Studio developer shell not found' }
+        $before = @{}
+        Get-ChildItem Env: | ForEach-Object { $before[$_.Name] = $_.Value }
+        & $launch -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+        if ($env:VSCMD_ARG_TGT_ARCH -notin @('x64','amd64')) { throw 'Expected MSVC x64 target environment' }
+        $compiler = Get-Command cl.exe -ErrorAction Stop
+        Get-Command link.exe -ErrorAction Stop | Out-Null
+        foreach ($entry in Get-ChildItem Env:) {
+          $name = $entry.Name
+          if ($name -match '^(GITHUB_|RUNNER_|NODE_OPTIONS$|PATH$)') { continue }
+          if ($before.ContainsKey($name) -and $before[$name] -ceq $entry.Value) { continue }
+          if ($entry.Value -match '[\r\n]') { throw "Unexpected multiline developer environment variable: $name" }
+          "$name=$($entry.Value)" >> $env:GITHUB_ENV
+        }
+        $oldPath = @($before['PATH'] -split ';' | Where-Object { $_ })
+        $newPath = @($env:PATH -split ';' | Where-Object { $_ -and $_ -notin $oldPath })
+        [array]::Reverse($newPath)
+        foreach ($dir in $newPath) { $dir >> $env:GITHUB_PATH }
+        Write-Host "MSVC x64: $($compiler.Source)"

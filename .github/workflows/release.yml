@@ -69,19 +69,19 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Version from tag
         id: version
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-${{ matrix.desktop }}
           path: desktop
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: AutoSlidesExtractorHelper-${{ matrix.platform }}
           path: helper
@@ -89,7 +89,7 @@ jobs:
       # The desktop bundle leaves host libraries (libOpenGL, libEGL, X11, fontconfig, ...)
       # to the system, so a fresh runner can't load it. Installing the .deb makes apt
       # pull exactly its Depends; the test still runs the portable tarball.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: runner.os == 'Linux'
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Linux-x86_64-deb
@@ -156,14 +156,14 @@ jobs:
       contents: write
     steps:
       - name: Download packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: AutoSlides.Extractor-*
           path: dist
           merge-multiple: true
 
       - name: Download Electron helper archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: AutoSlidesExtractorHelper-*
           path: dist
@@ -228,7 +228,7 @@ jobs:
           print(json.dumps(manifest, indent=2))
 
       - name: Create draft release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.RELEASE_PAT != '' && secrets.RELEASE_PAT || github.token }}
           tag_name: ${{ github.ref_name }}

@@ -97,8 +97,8 @@ jobs:
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/helper-bincache,readwrite
       TRIPLET: ${{ matrix.triplet }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           repository: microsoft/vcpkg
           ref: ${{ env.VCPKG_COMMIT }}
@@ -107,9 +107,7 @@ jobs:
 
       - name: Set up MSVC x64
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        uses: ./.github/actions/msvc-x64
 
       - name: Install Linux build and packaging tools
         if: runner.os == 'Linux'
@@ -144,7 +142,7 @@ jobs:
         id: bootstrap
 
       - name: Restore helper dependency cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         id: deps
         with:
           path: helper-bincache
@@ -163,7 +161,7 @@ jobs:
       # Save expensive cold builds even if a later packaging/test step fails.
       - name: Save helper dependency cache
         if: steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: helper-bincache
           key: ${{ steps.deps.outputs.cache-primary-key }}
@@ -201,7 +199,7 @@ jobs:
           else { & ./installer/package-helper-windows.ps1 -BuildDir build -QtPath $env:QT_PATH -VcpkgPrefix $env:VCPKG_PREFIX -OutDir $env:OUT_DIR }
 
       - name: Upload helper archive (not a desktop release asset)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoSlidesExtractorHelper-${{ matrix.platform }}
           path: dist-helper/AutoSlidesExtractorHelper-*-${{ matrix.platform }}.*
@@ -224,11 +222,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: AutoSlidesExtractorHelper-${{ matrix.platform }}
           path: archives

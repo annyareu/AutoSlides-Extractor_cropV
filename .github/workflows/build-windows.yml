@@ -84,7 +84,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Read app version from CMakeLists.txt
         id: version
@@ -99,9 +99,7 @@ jobs:
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Setup MSVC developer environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        uses: ./.github/actions/msvc-x64
 
       # Logged for diagnosis only. The vcpkg cache key does not include it: vcpkg's
       # ABI hashes cover the compiler and the rest of the runner image.
@@ -131,14 +129,14 @@ jobs:
 
       # ------------------------------------------------------------------
       # Cache strategy: restore early, SAVE IMMEDIATELY after each success.
-      # Combined actions/cache@v4 only writes at end of a *successful job*,
+      # Combined actions/cache@v5 only writes at end of a *successful job*,
       # so a packaging failure used to throw away a full ffmpeg/opencv build.
       # actions/cache/save runs as its own step → survives later failures.
       # ------------------------------------------------------------------
 
       - name: Restore vcpkg binary packages (files layer)
         id: restore-vcpkg-bin
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ github.workspace }}/vcpkg-bincache
           # Cache entries are immutable, so each run that builds packages saves a
@@ -158,7 +156,7 @@ jobs:
 
       - name: Restore vcpkg tool (pinned)
         id: restore-vcpkg-tool
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: C:/vcpkg
           key: vcpkg-tool-${{ runner.os }}-${{ env.VCPKG_COMMIT }}
@@ -203,7 +201,7 @@ jobs:
       # Save tool as soon as bootstrap is good (even if later steps fail).
       - name: Save vcpkg tool cache
         if: success() && steps.restore-vcpkg-tool.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: C:/vcpkg
           key: vcpkg-tool-${{ runner.os }}-${{ env.VCPKG_COMMIT }}
@@ -213,7 +211,7 @@ jobs:
 
       - name: Restore ONNX Runtime
         id: restore-onnx
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: vendor/${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}
           key: onnx-${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}-nuget-${{ hashFiles('installer/onnxruntime.json', 'installer/fetch-onnxruntime.py') }}
@@ -244,7 +242,7 @@ jobs:
       # Save ONNX as soon as download/verify is good.
       - name: Save ONNX Runtime cache
         if: success() && steps.restore-onnx.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: vendor/${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}
           key: onnx-${{ env.ONNX_PACKAGE }}-${{ env.ONNXRUNTIME_VERSION }}-nuget-${{ hashFiles('installer/onnxruntime.json', 'installer/fetch-onnxruntime.py') }}
@@ -296,7 +294,7 @@ jobs:
       - name: Save vcpkg binary package cache
         if: success() && steps.vcpkg-install.outputs.did_build == 'True'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ github.workspace }}/vcpkg-bincache
           key: vcpkg-bin-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('vcpkg.json') }}-g4-${{ github.run_id }}
@@ -701,7 +699,7 @@ jobs:
 
       - name: Restore NSIS install
         id: restore-nsis
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: C:/Program Files (x86)/NSIS
           key: nsis-3.10-installed-${{ runner.os }}
@@ -716,7 +714,7 @@ jobs:
 
       - name: Save NSIS install cache
         if: success() && steps.restore-nsis.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: C:/Program Files (x86)/NSIS
           key: nsis-3.10-installed-${{ runner.os }}
@@ -819,7 +817,7 @@ jobs:
 
       - name: Upload portable files (one ZIP on download)
         if: inputs.release_archive != true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
           path: build/package/
@@ -830,7 +828,7 @@ jobs:
 
       - name: Upload ZIP artifact
         if: inputs.release_archive == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
           path: build/AutoSlides.Extractor-*-Windows-x64-Portable.zip
@@ -839,7 +837,7 @@ jobs:
           compression-level: 0
 
       - name: Download portable artifact for integrity check
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
           path: build/verify-portable
@@ -873,7 +871,7 @@ jobs:
           Write-Host 'Downloaded portable: complete file tree and SHA256 verified'
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Setup
           path: build/AutoSlides.Extractor-*-Windows-x64-Setup.exe
