@@ -741,95 +741,7 @@ jobs:
             Where-Object { $_ -notin @('portable.mode','settings.ini') } | Sort-Object)
           $lines = @('!macro ASE_REMOVE_PAYLOAD')
           foreach ($name in $installed) {
-            if ($name -notmatch '^[A-Za-z0-9._\\-]+
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) {
-            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
-            if ($cmd) { $makensis = $cmd.Source } else { $makensis = $null }
-          }
-          if (-not $makensis -or -not (Test-Path $makensis)) { throw "makensis.exe not found" }
-
-          $outFile = (Resolve-Path "build").Path + "\$installerName"
-          Push-Location $work
-          try {
-            & $makensis /DVERSION=$version "/DOUTFILE=$outFile" AutoSlidesExtractor.nsi
-            if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
-          } finally {
-            Pop-Location
-          }
-
-          if (-not (Test-Path "build/$installerName")) {
-            throw "Installer not produced: build/$installerName"
-          }
-          $sz = (Get-Item "build/$installerName").Length
-          Write-Host "Installer: build/$installerName ($([math]::Round($sz/1MB,2)) MB)"
-          "setup_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "setup_path=build/$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Upload portable files (one ZIP on download)
-        if: inputs.release_archive != true
-        uses: actions/upload-artifact@v4
-        with:
-          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
-          path: build/package/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 6
-
-      - name: Upload ZIP artifact
-        if: inputs.release_archive == true
-        uses: actions/upload-artifact@v4
-        with:
-          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
-          path: build/AutoSlides.Extractor-*-Windows-x64-Portable.zip
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-
-      - name: Download portable artifact for integrity check
-        uses: actions/download-artifact@v4
-        with:
-          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
-          path: build/verify-portable
-
-      - name: Verify downloaded portable contents
-        shell: pwsh
-        env:
-          RELEASE_ARCHIVE: ${{ inputs.release_archive == true }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $download = 'build/verify-portable'
-          if ($env:RELEASE_ARCHIVE -eq 'true') {
-            $archives = @(Get-ChildItem -LiteralPath $download -File -Filter '*.zip')
-            if ($archives.Count -ne 1) { throw 'Expected one release ZIP' }
-            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath build/verify-unpacked
-            $download = 'build/verify-unpacked'
-          }
-          function Manifest($folder) {
-            $root = (Resolve-Path -LiteralPath $folder).Path
-            Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
-              $rel = [IO.Path]::GetRelativePath($root, $_.FullName)
-              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-              "$rel|$hash"
-            } | Sort-Object
-          }
-          if (-not (Test-Path -LiteralPath "$download/AutoSlidesExtractor.exe" -PathType Leaf)) {
-            throw 'Portable EXE is not at the archive root'
-          }
-          $difference = Compare-Object @(Manifest 'build/package') @(Manifest $download) -CaseSensitive
-          if ($difference) { $difference | Out-String | Write-Host; throw 'Portable manifest mismatch' }
-          Write-Host 'Downloaded portable: complete file tree and SHA256 verified'
-
-      - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Setup
-          path: build/AutoSlides.Extractor-*-Windows-x64-Setup.exe
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-) { throw "Unsafe installer payload name: $name" }
+            if ($name -notmatch '^[A-Za-z0-9._\\-]+$') { throw "Unsafe installer payload name: $name" }
             $lines += ('  Delete "$INSTDIR\' + $name + '"')
           }
           $lines += @(Get-ChildItem -LiteralPath $payload -Recurse -Directory -Force |
@@ -862,6 +774,46 @@ jobs:
           Write-Host "Installer: build/$installerName ($([math]::Round($sz/1MB,2)) MB)"
           "setup_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "setup_path=build/$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Check installer and uninstaller preserve user files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path "build/AutoSlides.Extractor-$env:APP_VERSION-Windows-x64-Setup.exe").Path
+          $root = Join-Path $env:RUNNER_TEMP ('ASE-install-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $sentinel = Join-Path $root 'user-video.mp4'
+          $config = Join-Path $root 'settings.ini'
+          $userScript = Join-Path $root 'personal-check.ps1'
+          Set-Content -LiteralPath $sentinel -Value 'preserve source'
+          Set-Content -LiteralPath $config -Value 'preserve settings'
+          Set-Content -LiteralPath $userScript -Value 'preserve personal file'
+          $saved = @(Get-FileHash -LiteralPath @($sentinel,$config,$userScript))
+          $before = Get-Item 'Registry::HKEY_CLASSES_ROOT\.mp4' -ErrorAction SilentlyContinue
+          $beforeDefault = if ($before) { $before.GetValue('') } else { $null }
+          foreach ($attempt in 1,2) {
+            $p = Start-Process -FilePath $setup -ArgumentList "/S /D=$root" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Silent install $attempt failed: $($p.ExitCode)" }
+            foreach ($name in @('AutoSlidesExtractor.exe','installed.mode','uninstall.exe')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $root $name))) { throw "Installed file missing: $name" }
+            }
+            if (Test-Path -LiteralPath (Join-Path $root 'portable.mode')) { throw 'Installed app has portable marker' }
+            foreach ($f in $saved) {
+              if (-not (Test-Path -LiteralPath $f.Path -PathType Leaf) -or (Get-FileHash -LiteralPath $f.Path).Hash -ne $f.Hash) { throw "Install changed user file: $($f.Path)" }
+            }
+          }
+          if (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Name -match '^(ASE_check_|START_ASE_check_)' }) { throw 'Private checker in installer' }
+          $p = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList "/S _?=$root" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent uninstall failed: $($p.ExitCode)" }
+          if (Test-Path -LiteralPath (Join-Path $root 'AutoSlidesExtractor.exe')) { throw 'App executable not removed' }
+          foreach ($f in $saved) {
+            if (-not (Test-Path -LiteralPath $f.Path -PathType Leaf) -or (Get-FileHash -LiteralPath $f.Path).Hash -ne $f.Hash) { throw "User file removed or modified: $($f.Path)" }
+          }
+          $after = Get-Item 'Registry::HKEY_CLASSES_ROOT\.mp4' -ErrorAction SilentlyContinue
+          $afterDefault = if ($after) { $after.GetValue('') } else { $null }
+          if ($beforeDefault -cne $afterDefault) { throw 'Default MP4 association changed' }
+          Remove-Item -LiteralPath $root -Recurse -Force
+          Write-Host 'Installer preservation contract PASS.'
 
       - name: Upload portable files (one ZIP on download)
         if: inputs.release_archive != true
