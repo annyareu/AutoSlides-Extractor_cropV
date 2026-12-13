@@ -57,7 +57,7 @@ permissions:
 
 env:
   # ONNX Runtime version + SHA-512: installer/onnxruntime.json (fetched from nuget.org)
-  # Portable build: DirectML/CPU ONNX (no CUDA redistributable).
+  # Portable build: CPU ONNX (GPU providers need a distinct runtime); FFmpeg NVDEC loads the installed driver.
   ONNX_PACKAGE: "onnxruntime-win-x64"
   # Pin vcpkg so binary-cache ABIs stay stable across runs (do not git pull master).
   # Bump intentionally when you want newer OpenCV/FFmpeg ports.
@@ -597,7 +597,7 @@ jobs:
             ""
             "Notes:"
             "- Portable CI build (not code-signed)."
-            "- ML uses ONNX Runtime (DirectML/CPU). CUDA is not redistributed."
+            "- ML uses CPU ONNX Runtime. FFmpeg NVIDIA decode is compiled in; installed drivers determine availability."
             "- Licence: source code MIT; this build bundles GPL FFmpeg/x264, so the"
             "  program is distributed under GPLv3. See licenses\NOTICE.txt."
           )

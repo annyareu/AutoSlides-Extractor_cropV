@@ -28,6 +28,8 @@
 #include <stdexcept>
 extern "C" {
 #include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
 }
 namespace {
 void require(bool ok,const QString& message){if(!ok)throw std::runtime_error(message.toUtf8().constData());}
@@ -231,11 +233,39 @@ int ASEScenario::runCli(const QStringList& argv){
         require(p.parse(argv),p.errorText());
         if(p.isSet(caps)){
             QJsonArray names;for(auto pr:profiles())names.append(pr.value("id"));
+            QJsonArray compiledDevices,h264Devices,mlProviders;
+            for(auto type=av_hwdevice_iterate_types(AV_HWDEVICE_TYPE_NONE);
+                type!=AV_HWDEVICE_TYPE_NONE;type=av_hwdevice_iterate_types(type)){
+                if(const auto* name=av_hwdevice_get_type_name(type))
+                    compiledDevices.append(QString::fromUtf8(name));
+            }
+            if(const auto* decoder=avcodec_find_decoder(AV_CODEC_ID_H264)){
+                QStringList seen;
+                for(int i=0;;++i){
+                    const auto* cfg=avcodec_get_hw_config(decoder,i);if(!cfg)break;
+                    if(!(cfg->methods&AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))continue;
+                    const auto* name=av_hwdevice_get_type_name(cfg->device_type);
+                    if(name&&!seen.contains(QString::fromUtf8(name))){
+                        seen<<QString::fromUtf8(name);h264Devices.append(seen.last());
+                    }
+                }
+            }
+            QString ortVersion,providerError;
+#ifdef ONNX_AVAILABLE
+            try{
+                ortVersion=QString::fromUtf8(OrtGetApiBase()->GetVersionString());
+                for(const auto& provider:Ort::GetAvailableProviders())
+                    mlProviders.append(QString::fromStdString(provider));
+            }catch(const std::exception& e){providerError=QString::fromUtf8(e.what());}
+#endif
             emitLine("capabilities",{{"scenarioVersion",1},{"appVersion",QCoreApplication::applicationVersion()},
+                {"ffmpegVersion",QString::fromUtf8(av_version_info())},{"compiledVideoDevices",compiledDevices},
+                {"h264HardwareDevices",h264Devices},{"onnxVersion",ortVersion},{"mlProviders",mlProviders},
+                {"mlProviderQueryError",providerError},
                 {"profiles",names},{"ml",MLClassifier::isAvailable()},{"video",VideoExporter::isAvailable()},{"opus",VideoExporter::isOpusAvailable()},
                 {"automaticMotion",true},{"resume",true},{"external",true},{"cliEventVersion",1},
                 {"videoDecoders",QJsonArray{"Auto","CPU","CUDA","D3D11VA","DXVA2","VAAPI","VDPAU","VideoToolbox"}},
-                {"note","Hardware availability is determined by actual decode/inference, not this capability list."}});return 0;
+                {"note","Compiled devices/providers are not proof that local hardware or inference works; strict real decode/inference probes are required."}});return 0;
         }
         QJsonObject scenario;
         if(p.isSet(profileOpt)){for(auto pr:profiles())if(pr.value("id")==p.value(profileOpt))scenario=pr;}

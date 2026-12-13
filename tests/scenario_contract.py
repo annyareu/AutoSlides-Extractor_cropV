@@ -36,6 +36,12 @@ def main():
         base=[exe,"--cli"]
         caps=run([*base,"--capabilities"])[-1]
         assert caps["scenarioVersion"]==1 and caps["automaticMotion"] and caps["ml"]
+        assert caps["ffmpegVersion"] and caps["onnxVersion"]
+        assert "CPUExecutionProvider" in caps["mlProviders"] and not caps["mlProviderQueryError"],caps
+        if os.name=="nt":
+            assert "cuda" in caps["compiledVideoDevices"] and "cuda" in caps["h264HardwareDevices"],caps
+            assert "d3d11va" in caps["h264HardwareDevices"] and "dxva2" in caps["h264HardwareDevices"],caps
+        print("Compiled backends and actual ORT provider list:",caps["compiledVideoDevices"],caps["h264HardwareDevices"],caps["mlProviders"],flush=True)
         spec=root/"scenario.json"
         extract={"id":"slides","kind":"extract","args":["--video-decoder","CPU","--ssim-threshold","0.99"]}
         ml={"id":"ml","kind":"postprocess","input":"slides","args":["--ml-classify","--ml-execution-provider","CPU","--ml-not-slide-high","1","--ml-not-slide-low","1","--ml-maybe-slide-high","1","--ml-maybe-slide-low","1","--ml-delete-maybe-slides","false"]}

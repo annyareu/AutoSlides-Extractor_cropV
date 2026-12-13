@@ -25,6 +25,14 @@
         "version3",
         "x264"
       ]
+    },
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "nvcodec"
+      ],
+      "platform": "windows & x64 & !uwp"
     }
   ]
 }
