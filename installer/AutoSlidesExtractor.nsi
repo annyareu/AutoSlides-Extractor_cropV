@@ -5,6 +5,7 @@
 ;--------------------------------
 ; Includes
 !include "MUI2.nsh"
+!include "payload-uninstall.nsh"
 
 ;--------------------------------
 ; General Configuration
@@ -23,12 +24,12 @@ InstallDirRegKey HKLM "Software\AutoSlidesExtractor" "Install_Dir"
 RequestExecutionLevel admin
 
 ; Version Information
-VIProductVersion "2.2.2.0"
+VIProductVersion "2.2.3.0"
 VIAddVersionKey "ProductName" "AutoSlides Extractor"
 VIAddVersionKey "CompanyName" "AutoSlides Project"
 VIAddVersionKey "LegalCopyright" "Copyright © 2025 bit-admin"
 VIAddVersionKey "FileDescription" "AutoSlides Extractor Installer"
-VIAddVersionKey "FileVersion" "2.2.2.0"
+VIAddVersionKey "FileVersion" "2.2.3.0"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "InternalName" "AutoSlidesExtractor"
 VIAddVersionKey "OriginalFilename" "AutoSlidesExtractor-Setup.exe"
@@ -113,10 +114,9 @@ Section "Desktop Shortcut" SecDesktop
 SectionEnd
 
 ; File associations
-Section "MP4 File Association" SecFileAssoc
-  ; Register file association for .mp4 files
-  WriteRegStr HKCR ".mp4" "" "AutoSlides.MP4File"
-  WriteRegStr HKCR ".mp4" "Content Type" "video/mp4"
+Section /o "Add AutoSlides to Open with for MP4" SecFileAssoc
+  ; Register an additional handler only. Never change the default MP4 player.
+  WriteRegStr HKCR ".mp4\OpenWithProgids" "AutoSlides.MP4File" ""
 
   ; Add context menu entry
   WriteRegStr HKCR "AutoSlides.MP4File" "" "MP4 Video File"
@@ -139,41 +139,36 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Core application files (required)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Create shortcuts in Start Menu"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Create shortcut on Desktop"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecFileAssoc} "Associate MP4 files with AutoSlides Extractor"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFileAssoc} "Add AutoSlides to Open with without changing the default player"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ;--------------------------------
 ; Uninstaller Section
 
 Section "Uninstall"
-  ; Ask user about keeping configuration
-  MessageBox MB_YESNO|MB_ICONQUESTION "Do you want to keep your application settings and configurations?" IDYES KeepConfig
-
-  ; Remove configuration from registry
-  DeleteRegKey HKCU "Software\AutoSlidesExtractor"
-
-  KeepConfig:
-
-  ; Remove file associations
-  DeleteRegKey HKCR ".mp4"
-  DeleteRegKey HKCR "AutoSlides.MP4File"
-
-  ; Remove registry keys
+  ; Settings, scenarios, source media and other user files are not ours to delete.
+  ReadRegStr $0 HKCR "AutoSlides.MP4File\shell\open\command" ""
+  StrCmp $0 '"$INSTDIR\AutoSlidesExtractor.exe" "%1"' 0 KeepAssociation
+    DeleteRegValue HKCR ".mp4\OpenWithProgids" "AutoSlides.MP4File"
+    ReadRegStr $1 HKCR ".mp4" ""
+    StrCmp $1 "AutoSlides.MP4File" 0 +2
+      DeleteRegValue HKCR ".mp4" ""
+    DeleteRegKey HKCR "AutoSlides.MP4File"
+  KeepAssociation:
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoSlidesExtractor"
-  DeleteRegKey HKLM "Software\AutoSlidesExtractor"
+  DeleteRegValue HKLM "Software\AutoSlidesExtractor" "Install_Dir"
+  DeleteRegKey /ifempty HKLM "Software\AutoSlidesExtractor"
 
-  ; Remove files and uninstaller
-  Delete "$INSTDIR\AutoSlidesExtractor.exe"
-  Delete "$INSTDIR\*.dll"
+  !insertmacro ASE_REMOVE_PAYLOAD
+  Delete "$INSTDIR\installed.mode"
   Delete "$INSTDIR\uninstall.exe"
-
-  ; Remove shortcuts
-  Delete "$SMPROGRAMS\AutoSlides Extractor\*.*"
+  Delete "$SMPROGRAMS\AutoSlides Extractor\AutoSlides Extractor.lnk"
+  Delete "$SMPROGRAMS\AutoSlides Extractor\Uninstall.lnk"
   Delete "$DESKTOP\AutoSlides Extractor.lnk"
 
-  ; Remove directories
+  ; Non-recursive removal succeeds only if no user files are left.
   RMDir "$SMPROGRAMS\AutoSlides Extractor"
-  RMDir /r "$INSTDIR"
+  RMDir "$INSTDIR"
 
   ; Refresh shell
   System::Call 'shell32.dll::SHChangeNotify(i, i, i, i) v (0x08000000, 0, 0, 0)'
@@ -184,21 +179,13 @@ SectionEnd
 
 ; Function to run on installer initialization
 Function .onInit
-  ; Check if already installed
+  ; Update in place. Never invoke a destructive legacy uninstaller.
   ReadRegStr $R0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoSlidesExtractor" "UninstallString"
   StrCmp $R0 "" done
-
-  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-  "AutoSlides Extractor is already installed. $\n$\nClick 'OK' to remove the previous version or 'Cancel' to cancel this upgrade." \
-  IDOK uninst
+  IfSilent done
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
+    "AutoSlides Extractor is already installed. Continue to update the application files without deleting user data." \
+    IDOK done
   Abort
-
-  uninst:
-    ClearErrors
-    ExecWait '$R0 _?=$INSTDIR'
-
-    IfErrors no_remove_uninstaller done
-    no_remove_uninstaller:
-
   done:
 FunctionEnd

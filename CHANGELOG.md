@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Development branch 2.2.3 (not released)
+
+- Windows portable and installed modes use explicit INI configuration; open and reload the actual file from Settings.
+- Private acceptance-test launchers are separate from the public source tree and normal packages; Windows packaging rejects unexpected files.
+- Uninstall removes known application payload, preserves user data and settings, and does not change the default MP4 player. Upgrade does not invoke a destructive legacy uninstaller.
+- Version metadata and the download instructions identify the current fork.
+
+
 ### Added
 
 - **Agent skill for the CLI**: `skills/autoslides-extractor/` (`SKILL.md` + `references/cli-reference.md`) teaches AI coding agents to locate `SlidesExtractor`, choose phase/export flags, run with `--json` and report results. The READMEs gain an **AI Agent Skill** section with a copy-paste install prompt.

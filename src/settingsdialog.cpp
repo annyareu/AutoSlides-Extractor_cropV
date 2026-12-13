@@ -276,8 +276,10 @@ void SettingsDialog::onExportSettings()
 void SettingsDialog::onOpenSettingsFile()
 {
     const QString path = ConfigManager::settingsFilePath();
-    if (!QFileInfo(path).isFile()) {
-        QMessageBox::warning(this, "Settings", "Settings file does not exist. Use Apply or Restore Defaults to create it:\n" + path);
+    // Create only the last loaded/default settings, not unsaved dialog edits.
+    if (!QFileInfo(path).isFile() &&
+        (!m_configManager->saveConfig(m_originalConfig) || !QFileInfo(path).isFile())) {
+        QMessageBox::warning(this, "Settings", "Cannot create settings file:\n" + path);
         return;
     }
     // Same semantics as PowerShell Invoke-Item -LiteralPath.

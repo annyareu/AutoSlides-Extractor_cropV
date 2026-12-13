@@ -734,6 +734,110 @@ jobs:
           Copy-Item installer/license.txt $work/
           Copy-Item resources/icon.ico $work/
           Copy-Item build/package $work/files -Recurse
+          # Generate an exact uninstallation list from the application payload.
+          $payload = (Resolve-Path "$work/files").Path
+          $installed = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force |
+            ForEach-Object { [IO.Path]::GetRelativePath($payload, $_.FullName) } |
+            Where-Object { $_ -notin @('portable.mode','settings.ini') } | Sort-Object)
+          $lines = @('!macro ASE_REMOVE_PAYLOAD')
+          foreach ($name in $installed) {
+            if ($name -notmatch '^[A-Za-z0-9._\\-]+
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { $makensis = $cmd.Source } else { $makensis = $null }
+          }
+          if (-not $makensis -or -not (Test-Path $makensis)) { throw "makensis.exe not found" }
+
+          $outFile = (Resolve-Path "build").Path + "\$installerName"
+          Push-Location $work
+          try {
+            & $makensis /DVERSION=$version "/DOUTFILE=$outFile" AutoSlidesExtractor.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+          }
+
+          if (-not (Test-Path "build/$installerName")) {
+            throw "Installer not produced: build/$installerName"
+          }
+          $sz = (Get-Item "build/$installerName").Length
+          Write-Host "Installer: build/$installerName ($([math]::Round($sz/1MB,2)) MB)"
+          "setup_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "setup_path=build/$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Upload portable files (one ZIP on download)
+        if: inputs.release_archive != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
+          path: build/package/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 6
+
+      - name: Upload ZIP artifact
+        if: inputs.release_archive == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
+          path: build/AutoSlides.Extractor-*-Windows-x64-Portable.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Download portable artifact for integrity check
+        uses: actions/download-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Portable
+          path: build/verify-portable
+
+      - name: Verify downloaded portable contents
+        shell: pwsh
+        env:
+          RELEASE_ARCHIVE: ${{ inputs.release_archive == true }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = 'build/verify-portable'
+          if ($env:RELEASE_ARCHIVE -eq 'true') {
+            $archives = @(Get-ChildItem -LiteralPath $download -File -Filter '*.zip')
+            if ($archives.Count -ne 1) { throw 'Expected one release ZIP' }
+            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath build/verify-unpacked
+            $download = 'build/verify-unpacked'
+          }
+          function Manifest($folder) {
+            $root = (Resolve-Path -LiteralPath $folder).Path
+            Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($root, $_.FullName)
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+              "$rel|$hash"
+            } | Sort-Object
+          }
+          if (-not (Test-Path -LiteralPath "$download/AutoSlidesExtractor.exe" -PathType Leaf)) {
+            throw 'Portable EXE is not at the archive root'
+          }
+          $difference = Compare-Object @(Manifest 'build/package') @(Manifest $download) -CaseSensitive
+          if ($difference) { $difference | Out-String | Write-Host; throw 'Portable manifest mismatch' }
+          Write-Host 'Downloaded portable: complete file tree and SHA256 verified'
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSlides.Extractor-${{ steps.version.outputs.version }}-Windows-x64-Setup
+          path: build/AutoSlides.Extractor-*-Windows-x64-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+) { throw "Unsafe installer payload name: $name" }
+            $lines += ('  Delete "$INSTDIR\' + $name + '"')
+          }
+          $lines += @(Get-ChildItem -LiteralPath $payload -Recurse -Directory -Force |
+            ForEach-Object { [IO.Path]::GetRelativePath($payload, $_.FullName) } |
+            Sort-Object Length -Descending |
+            ForEach-Object { '  RMDir "$INSTDIR\' + $_ + '"' })
+          $lines += '!macroend'
+          Set-Content -LiteralPath "$work/payload-uninstall.nsh" -Value $lines -Encoding ascii
 
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) {

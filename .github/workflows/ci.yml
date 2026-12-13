@@ -15,9 +15,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, roi-next]
   pull_request:
-    branches: [main]
+    branches: [main, roi-next]
   workflow_call:
 
 permissions:
