@@ -8,12 +8,20 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-        if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'vswhere.exe not found' }
-        # Match the previously successful MSVC discovery, including previews.
-        $vs = & $vswhere -latest -products '*' -prerelease -property installationPath | Select-Object -First 1
-        if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'Visual Studio installation not found' }
-        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvarsall.bat'
-        if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) { throw "Compiler initialization script not found: $vcvars" }
+        $env:PATH += ';' + (Split-Path -Parent $vswhere)
+        # Match the previous working action's cmd.exe discovery command.
+        $roots = @(& $env:ComSpec /d /c 'vswhere -products * -latest -prerelease -property installationPath')
+        # Some runner images expose the compiler but not its registration.
+        $roots += @(Get-ChildItem -Path "$env:ProgramFiles\Microsoft Visual Studio\*\*" -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName)
+        $roots += @(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*" -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName)
+        $vcvars = $null
+        foreach ($root in $roots) {
+          if (-not $root) { continue }
+          $candidate = Join-Path $root.Trim() 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (Test-Path -LiteralPath $candidate -PathType Leaf) { $vcvars = $candidate; break }
+        }
+        if (-not $vcvars) { throw 'Installed Visual Studio x64 compiler initialization script not found' }
+        Write-Host "Compiler setup: $vcvars"
         $before = @{}
         Get-ChildItem Env: | ForEach-Object { $before[$_.Name] = $_.Value }
         $name = 'ase-msvc-' + [guid]::NewGuid().ToString('N') + '.cmd'
