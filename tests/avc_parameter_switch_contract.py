@@ -47,7 +47,7 @@ def main():
         before = hashlib.sha256(source.read_bytes()).hexdigest()
         original = frame_hashes(source)
         assert len(original) == 144
-        roi = {"version":2,"referenceWidth":320,"referenceHeight":180,"includes":[],"exclusions":[]}
+        roi = {"version":2,"referenceWidth":320,"referenceHeight":180,"includes":[[0,0,320,180]],"exclusions":[]}
         motion = {"version":1,"source":{"path":source.resolve().as_posix(),"size":source.stat().st_size,
                   "mtimeMs":source.stat().st_mtime_ns//1000000,"durationUs":12000000},
                   "analysisRegions":roi,"reviewed":True,
