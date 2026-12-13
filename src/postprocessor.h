@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include <QMap>
+#include <QSet>
 #include <vector>
 #include <functional>
 #include "phashcalculator.h"
@@ -173,6 +174,7 @@ signals:
     void mlClassificationFailed(const QString& errorMessage);
 
 private:
+    friend struct PostProcessorRegression;
     /**
      * @brief Calculate pHash for all images in directory
      * @param imageFiles List of image file paths
@@ -193,7 +195,8 @@ private:
                                  int hammingThreshold,
                                  const DuplicateSSIMCheck& duplicateCheck,
                                  bool useApplicationTrash,
-                                 const QString& baseOutputDir);
+                                 const QString& baseOutputDir,
+                                 const QSet<QString>* changedImages = nullptr);
 
     /**
      * @brief Find and remove images matching exclusion list
@@ -249,10 +252,9 @@ private:
     /**
      * @brief Candidate-only pHash pass for slides just auto-cropped-and-kept.
      *
-     * Seeds "seen" hashes from remaining active slides that were not in
-     * @p autoCroppedKept, then walks auto-cropped candidates in stable name
-     * order. Duplicates are trashed as phash_duplicate; .extractorCrop backup
-     * is left intact.
+     * Reuses chronological duplicate selection, comparing only pairs
+     * involving a newly cropped image. The earliest surviving match wins,
+     * regardless of which image was cropped. Crop backups stay intact.
      */
     QStringList removePostCropDuplicates(const QString& imageDir,
                                          const QStringList& autoCroppedKept,

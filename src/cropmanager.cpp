@@ -41,7 +41,7 @@ QString CropManager::encodeBackupFilename(const QString& livePath)
     QString filename = fileInfo.fileName();
 
     // Expected: slide_VideoName_001.jpg
-    QRegularExpression re("^slide_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slide_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(filename);
 
     if (!match.hasMatch()) {
@@ -58,7 +58,7 @@ bool CropManager::decodeBackupFilename(const QString& backupFilename,
                                        QString& videoName,
                                        QString& slideIndex)
 {
-    QRegularExpression re("^slideOriginal_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slideOriginal_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(backupFilename);
 
     if (!match.hasMatch()) {
@@ -79,7 +79,7 @@ bool CropManager::findEntryForLivePath(const QString& livePath,
     QString liveFilename = info.fileName();
     QString liveFolder = info.dir().dirName();
 
-    QRegularExpression re("^slide_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slide_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(liveFilename);
     if (!match.hasMatch()) {
         return false;
@@ -193,7 +193,7 @@ bool CropManager::applyCrop(const QString& livePath,
     QString videoName, slideIndex;
     if (!decodeBackupFilename(backupFilename, videoName, slideIndex)) {
         // Fallback parse from live filename.
-        QRegularExpression re("^slide_(.+)_(\\d{3})\\.jpg$");
+        QRegularExpression re("^slide_(.+)_(\\d{3,})\\.jpg$");
         QRegularExpressionMatch m = re.match(info.fileName());
         if (m.hasMatch()) {
             videoName = m.captured(1);

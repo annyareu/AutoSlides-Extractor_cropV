@@ -11,6 +11,7 @@
 #include "naturalsorter.h"
 
 #include <QDir>
+#include <QSet>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -128,6 +129,23 @@ QList<VideoExporter::Segment> VideoExporter::buildSegments(const TimelineData& t
         return !name.isEmpty() && QFileInfo::exists(dir.filePath(name));
     };
 
+    // A surviving representative can itself be merged by a later duplicate
+    // pass. Follow its recorded resolution, without rewriting capture events.
+    QMap<QString, QString> duplicateTargets;
+    for (const auto& event : events) {
+        const auto it = timeline.resolutions.constFind(event.id);
+        if (it != timeline.resolutions.constEnd() && it->state == QLatin1String("duplicate"))
+            duplicateTargets.insert(event.initialFile, it->duplicateOf);
+    }
+    auto liveRepresentative = [&](QString name) {
+        QSet<QString> visited;
+        while (!name.isEmpty() && !present(name) && !visited.contains(name)) {
+            visited.insert(name);
+            name = duplicateTargets.value(name);
+        }
+        return present(name) ? name : QString();
+    };
+
     QList<Segment> segments;
     QString current; // what is on screen; empty = nothing yet (black)
     for (const SlideCaptureEvent& e : events) {
@@ -138,7 +156,7 @@ QList<VideoExporter::Segment> VideoExporter::buildSegments(const TimelineData& t
         } else if (it->state == QLatin1String("canonical")) {
             shown = it->file.isEmpty() ? e.initialFile : it->file;
         } else if (it->state == QLatin1String("duplicate")) {
-            shown = it->duplicateOf;                     // slide shown again
+            shown = liveRepresentative(it->duplicateOf); // slide shown again
         }
         // gap (not a slide / excluded / trashed), or an image that is no longer
         // on disk: keep showing the previous slide.

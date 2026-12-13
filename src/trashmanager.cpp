@@ -90,7 +90,7 @@ QString TrashManager::encodeTrashFilename(const QString& originalPath, const QSt
 
     // Expected format: slide_VideoName_001.jpg
     // Parse to extract videoName and index
-    QRegularExpression re("^slide_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slide_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(filename);
 
     if (!match.hasMatch()) {
@@ -112,7 +112,7 @@ bool TrashManager::decodeTrashFilename(const QString& trashedFilename,
                                       QString& method)
 {
     // Expected format: slideRemoved_{method}_{videoName}_{index}.jpg
-    QRegularExpression re("^slideRemoved_(phash|ml|manual)_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slideRemoved_(phash|ml|manual)_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(trashedFilename);
 
     if (!match.hasMatch()) {

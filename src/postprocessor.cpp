@@ -6,6 +6,7 @@
 #include "cropmanager.h"
 #include "imageiohelper.h"
 #include "ssimcalculator.h"
+#include "naturalsorter.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QSet>
@@ -191,10 +192,13 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
                                            int hammingThreshold,
                                            const DuplicateSSIMCheck& duplicateCheck,
                                            bool useApplicationTrash,
-                                           const QString& baseOutputDir)
+                                           const QString& baseOutputDir,
+                                           const QSet<QString>* changedImages)
 {
     QStringList movedFiles;
+    QSet<QString> removed;
     QStringList processedFiles = imageHashes.keys();
+    NaturalSorter::sort(processedFiles);
 
     // Downsampled grayscale images for the SSIM check, loaded on first use
     // (only images with a pHash match are ever loaded).
@@ -220,7 +224,7 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
         const QString& file1 = processedFiles[i];
 
         // Skip if already moved to trash
-        if (movedFiles.contains(file1)) {
+        if (removed.contains(file1)) {
             continue;
         }
 
@@ -231,9 +235,11 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
             const QString& file2 = processedFiles[j];
 
             // Skip if already moved to trash
-            if (movedFiles.contains(file2)) {
+            if (removed.contains(file2)) {
                 continue;
             }
+            if (changedImages && !changedImages->contains(file1) && !changedImages->contains(file2))
+                continue;
 
             const std::vector<uint8_t>& hash2 = imageHashes[file2];
 
@@ -255,19 +261,23 @@ QStringList PostProcessor::removeDuplicates(const QMap<QString, std::vector<uint
                     }
                 }
 
-                // Images are similar - move to trash
+                // The first surviving match in capture order wins.
+                const QString reason = QString("Duplicate of %1 (distance: %2)")
+                    .arg(QFileInfo(file1).fileName()).arg(distance);
                 bool success = false;
                 if (useApplicationTrash) {
                     success = TrashManager::moveToApplicationTrash(file2, baseOutputDir, "phash",
                                                                    "phash_duplicate",
-                                                                   QString("Duplicate (distance: %1)").arg(distance));
+                                                                   reason);
                 } else {
                     success = TrashManager::renameAndMoveToTrash(file2, "slideRemoved_phash_");
                 }
 
                 if (success) {
                     movedFiles.append(file2);
-                    emit imageMovedToTrash(file2, QString("Duplicate (distance: %1)").arg(distance));
+                    removed.insert(file2);
+                    prepared.remove(file2);
+                    emit imageMovedToTrash(file2, reason);
                     // Keep event; re-link later span to first-kept basename
                     TimelineMetadata::markDuplicate(
                         QFileInfo(file2).absolutePath(),
@@ -515,98 +525,19 @@ QStringList PostProcessor::removePostCropDuplicates(const QString& imageDir,
         f = dir.absoluteFilePath(f);
     }
 
-    QSet<QString> candidateSet(autoCroppedKept.begin(), autoCroppedKept.end());
-
-    // Candidates still on disk, stable name order (entryList already Name-sorted).
-    QStringList candidates;
-    QStringList otherActive;
+    const QSet<QString> candidateSet(autoCroppedKept.begin(), autoCroppedKept.end());
+    QMap<QString, std::vector<uint8_t>> hashes;
     for (const QString& path : remaining) {
-        if (candidateSet.contains(path)) {
-            candidates.append(path);
-        } else {
-            otherActive.append(path);
-        }
+        if (cancelled()) return {};
+        // Only newly cropped images need a fresh hash.
+        auto hash = candidateSet.contains(path) ? std::vector<uint8_t>() : priorHashes.value(path);
+        if (hash.empty()) hash = PHashCalculator::calculatePHash(path);
+        if (!hash.empty()) hashes.insert(path, std::move(hash));
     }
-
-    if (candidates.isEmpty()) {
-        return movedFiles;
-    }
-
-    // Seed seen hashes from non-candidate remaining slides. Prefer stage-1 hashes
-    // (uncropped pixels still match for those files).
-    struct SeenEntry {
-        QString path;
-        std::vector<uint8_t> hash;
-    };
-    QList<SeenEntry> seen;
-    seen.reserve(otherActive.size() + candidates.size());
-
-    for (const QString& path : otherActive) {
-        std::vector<uint8_t> hash;
-        if (priorHashes.contains(path) && !priorHashes.value(path).empty()) {
-            hash = priorHashes.value(path);
-        } else {
-            hash = PHashCalculator::calculatePHash(path);
-        }
-        if (!hash.empty()) {
-            seen.append({path, std::move(hash)});
-        }
-    }
-
-    for (const QString& candPath : candidates) {
-        if(cancelled())break;
-        // Must rehash: live pixels were rewritten by applyCrop.
-        std::vector<uint8_t> candHash = PHashCalculator::calculatePHash(candPath);
-        if (candHash.empty()) {
-            qWarning() << "PostProcessor: post-crop pHash failed for" << candPath;
-            continue;
-        }
-
-        bool isDup = false;
-        QString matchPath;
-        int matchDistance = -1;
-        for (const SeenEntry& s : seen) {
-            int distance = PHashCalculator::hammingDistance(candHash, s.hash);
-            if (distance >= 0 && distance <= hammingThreshold) {
-                isDup = true;
-                matchPath = s.path;
-                matchDistance = distance;
-                break;
-            }
-        }
-
-        if (isDup) {
-            const QString reason = QString("Duplicate of %1 (distance: %2)")
-                                       .arg(QFileInfo(matchPath).fileName())
-                                       .arg(matchDistance);
-            bool success = false;
-            if (useApplicationTrash) {
-                // Leave .extractorCrop backup/metadata intact for Review restore.
-                success = TrashManager::moveToApplicationTrash(
-                    candPath, baseOutputDir, "phash", "phash_duplicate", reason);
-            } else {
-                success = TrashManager::renameAndMoveToTrash(candPath, "slideRemoved_phash_");
-            }
-            if (success) {
-                movedFiles.append(candPath);
-                emit imageMovedToTrash(candPath, reason);
-                TimelineMetadata::markDuplicate(
-                    imageDir,
-                    QFileInfo(candPath).fileName(),
-                    QFileInfo(matchPath).fileName());
-                qInfo() << "PostProcessor: Post-crop duplicate removed"
-                        << QFileInfo(candPath).fileName() << reason;
-            }
-        } else {
-            // Earlier kept crop wins for later candidates.
-            seen.append({candPath, std::move(candHash)});
-        }
-    }
-
-    qInfo() << "PostProcessor: Post-crop pHash complete -" << movedFiles.size()
-           << "duplicates removed from" << candidates.size() << "auto-cropped candidates";
-
-    return movedFiles;
+    // Preserve the existing post-crop pHash-only similarity criterion.
+    // The shared chronological pass decides which member is retained.
+    return removeDuplicates(hashes, hammingThreshold, DuplicateSSIMCheck{},
+                            useApplicationTrash, baseOutputDir, &candidateSet);
 }
 
 QList<ExclusionEntry> PostProcessor::getDefaultExclusionList()
