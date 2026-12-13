@@ -1,3 +1,5 @@
+> **开发分支说明：** 此分支保留原始代码用于对照。当前开发版本位于 [roi-next](https://github.com/annyareu/AutoSlides-Extractor_cropV/tree/roi-next)，尚未正式发布。Windows 开发构建请从[成功的构建运行](https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess)下载。以下原始项目说明仅供参考。
+
 <div align="center">
   <img src="docs/icon.png" alt="AutoSlides Extractor 标志" width="128" />
 

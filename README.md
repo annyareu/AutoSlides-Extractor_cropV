@@ -1,3 +1,5 @@
+> **Development branch notice:** This branch retains the original application's code as a comparison baseline. The current development version of this fork is on [roi-next](https://github.com/annyareu/AutoSlides-Extractor_cropV/tree/roi-next). No new release has been approved. To download a verified Windows development build, open the [successful build runs](https://github.com/annyareu/AutoSlides-Extractor_cropV/actions/workflows/build-windows.yml?query=branch%3Aroi-next+is%3Asuccess) and choose the portable ZIP or Setup artifact. The original project's instructions below are retained for reference.
+
 <div align="center">
   <img src="docs/icon.png" alt="AutoSlides Extractor logo" width="128" />
 
