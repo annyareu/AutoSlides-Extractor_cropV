@@ -28,7 +28,7 @@ name: Build Windows Release
 
 on:
   push:
-    branches: [main, roi-patch, roi-next]
+    branches: [main, roi-patch, roi-next, ase/auto-motion-editor]
     # Docs-only and Electron-helper-only changes skip the (long) package build.
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'installer/helper/**', 'installer/package-helper-*',
                    'licenses/*helper*', 'tests/**', '.github/workflows/build-helper.yml']
