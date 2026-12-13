@@ -340,7 +340,18 @@ jobs:
           $env:PATH = ($bins -join ";") + ";" + $env:PATH
           $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$env:QT_ROOT_DIR/plugins/platforms"
           ctest --test-dir build -C Release --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw "analysis region tests failed" }
+          if ($LASTEXITCODE -ne 0) { throw "native regression tests failed" }
+          # Real Qt widget captures are kept as log evidence, not in the user
+          # distribution or as an additional download artifact.
+          foreach ($png in Get-ChildItem -LiteralPath 'build/gui-check' -Filter '*.png' -File) {
+            $bytes = [IO.File]::ReadAllBytes($png.FullName)
+            $base64 = [Convert]::ToBase64String($bytes)
+            Write-Host "ASE_GUI_IMAGE_BEGIN $($png.Name) $($bytes.Length)"
+            for ($offset=0; $offset -lt $base64.Length; $offset+=1024) {
+              Write-Host ("ASE_GUI_IMAGE_DATA " + $base64.Substring($offset,[Math]::Min(1024,$base64.Length-$offset)))
+            }
+            Write-Host "ASE_GUI_IMAGE_END $($png.Name)"
+          }
 
       - name: Package portable app
         run: |

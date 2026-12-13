@@ -509,9 +509,12 @@ set(SOURCES
     src/cliinstaller.cpp
 )
 
-# Add Windows resource file for icon
+# Share desktop implementation objects with native widget regression tests.
+# The production entry point and Windows executable resources remain separate.
+set(APP_ENTRY_SOURCES src/main.cpp)
+list(REMOVE_ITEM SOURCES src/main.cpp)
 if(WIN32)
-    list(APPEND SOURCES resources/AutoSlidesExtractor.rc)
+    list(APPEND APP_ENTRY_SOURCES resources/AutoSlidesExtractor.rc)
 endif()
 
 # Header files
@@ -561,31 +564,30 @@ set(HEADERS
 # Qt resources
 qt_add_resources(RESOURCES resources.qrc)
 
-# Create executable
-qt6_add_executable(AutoSlidesExtractor ${SOURCES} ${HEADERS})
+# Create executable and reuse its exact implementation in native GUI tests.
+add_library(AutoSlidesDesktopObjects OBJECT ${SOURCES} ${HEADERS} ${RESOURCES})
+qt6_add_executable(AutoSlidesExtractor ${APP_ENTRY_SOURCES})
+target_link_libraries(AutoSlidesExtractor PRIVATE AutoSlidesDesktopObjects)
 find_package(Threads REQUIRED)
-target_link_libraries(AutoSlidesExtractor PRIVATE Threads::Threads)
-
-# Add resources to target
-target_sources(AutoSlidesExtractor PRIVATE ${RESOURCES})
+target_link_libraries(AutoSlidesDesktopObjects PUBLIC Threads::Threads)
 
 # Apply compiler flags and definitions
 if(SIMD_FLAGS)
-    set_target_properties(AutoSlidesExtractor PROPERTIES
+    set_target_properties(AutoSlidesDesktopObjects AutoSlidesExtractor PROPERTIES
         COMPILE_FLAGS "${SIMD_FLAGS}"
     )
 endif()
 
 if(SIMD_DEFINITIONS)
-    target_compile_definitions(AutoSlidesExtractor PRIVATE ${SIMD_DEFINITIONS})
+    target_compile_definitions(AutoSlidesDesktopObjects PUBLIC ${SIMD_DEFINITIONS})
 endif()
 
 if(ONNX_DEFINITIONS)
-    target_compile_definitions(AutoSlidesExtractor PRIVATE ${ONNX_DEFINITIONS})
+    target_compile_definitions(AutoSlidesDesktopObjects PUBLIC ${ONNX_DEFINITIONS})
 endif()
 
 # Link libraries
-target_link_libraries(AutoSlidesExtractor PRIVATE
+target_link_libraries(AutoSlidesDesktopObjects PUBLIC
     Qt6::Core
     Qt6::Widgets
     Qt6::Gui
@@ -594,22 +596,22 @@ target_link_libraries(AutoSlidesExtractor PRIVATE
 
 # Link ONNX Runtime if available
 if(ONNX_LIBRARIES)
-    target_link_libraries(AutoSlidesExtractor PRIVATE ${ONNX_LIBRARIES})
+    target_link_libraries(AutoSlidesDesktopObjects PUBLIC ${ONNX_LIBRARIES})
 endif()
 
 # Link FFmpeg libraries
-target_link_libraries(AutoSlidesExtractor PRIVATE
+target_link_libraries(AutoSlidesDesktopObjects PUBLIC
     ${FFMPEG_LIBRARIES}
 )
 
 # Add FFmpeg library directories if specified
 if(FFMPEG_LIBRARY_DIRS)
-    target_link_directories(AutoSlidesExtractor PRIVATE ${FFMPEG_LIBRARY_DIRS})
+    target_link_directories(AutoSlidesDesktopObjects PUBLIC ${FFMPEG_LIBRARY_DIRS})
 endif()
 
 # Link platform-specific frameworks
 if(APPLE)
-    target_link_libraries(AutoSlidesExtractor PRIVATE
+    target_link_libraries(AutoSlidesDesktopObjects PUBLIC
         ${VIDEOTOOLBOX_FRAMEWORK}
         ${COREMEDIA_FRAMEWORK}
         ${COREVIDEO_FRAMEWORK}
@@ -619,7 +621,7 @@ if(APPLE)
 endif()
 
 # Include directories
-target_include_directories(AutoSlidesExtractor PRIVATE
+target_include_directories(AutoSlidesDesktopObjects PUBLIC
     src
     ${OpenCV_INCLUDE_DIRS}
     ${FFMPEG_INCLUDE_DIRS}
@@ -627,7 +629,7 @@ target_include_directories(AutoSlidesExtractor PRIVATE
 
 # Add ONNX Runtime include directories if available
 if(ONNX_INCLUDE_DIRS)
-    target_include_directories(AutoSlidesExtractor PRIVATE ${ONNX_INCLUDE_DIRS})
+    target_include_directories(AutoSlidesDesktopObjects PUBLIC ${ONNX_INCLUDE_DIRS})
 endif()
 
 
@@ -703,6 +705,11 @@ if(AUTOSLIDES_REGION_TESTS)
     target_link_libraries(AutoSlidesSettingsTests PRIVATE Qt6::Core)
     set_target_properties(AutoSlidesSettingsTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
     add_test(NAME portable_settings COMMAND AutoSlidesSettingsTests)
+    qt6_add_executable(AutoSlidesGuiTests tests/gui_layout_test.cpp)
+    target_link_libraries(AutoSlidesGuiTests PRIVATE AutoSlidesDesktopObjects)
+    set_target_properties(AutoSlidesGuiTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+    add_test(NAME desktop_gui_geometry COMMAND AutoSlidesGuiTests)
+    set_tests_properties(desktop_gui_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     find_package(Threads REQUIRED)
     add_executable(AutoSlides_publishfile tests/publishfile_test.cpp)
     target_include_directories(AutoSlides_publishfile PRIVATE src)

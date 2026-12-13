@@ -312,8 +312,12 @@ MainWindow::MainWindow(QWidget *parent)
     updateQueueTable();
 
     setWindowTitle("AutoSlides Extractor v2.2.3");
-    resize(960, 720);  // Double width for left/right split
-    setMinimumSize(960, 700);  // Set current size as minimum size
+    // Respect the actual layout (including font/DPI-dependent button heights),
+    // rather than forcing a smaller window than its contents can occupy.
+    ensurePolished();
+    m_centralWidget->layout()->activate();
+    setMinimumSize(minimumSizeHint().expandedTo(QSize(960, 700)));
+    resize(QSize(960, 720).expandedTo(minimumSize()));
 }
 
 MainWindow::~MainWindow()
@@ -355,6 +359,11 @@ void MainWindow::setupUI()
     // Setup status section (full width at bottom)
     setupStatusSection();
     mainVerticalLayout->addWidget(m_statusGroup, 0);  // No stretch - keep status log at minimum height
+
+    // Button groups must not be squeezed below their preferred height.
+    // The existing scrollable queue and log may use less vertical space instead.
+    for (auto* group : {m_outputGroup, m_videoInputGroup, m_controlGroup, m_postProcessingGroup, m_progressGroup})
+        group->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
 }
 
 void MainWindow::setupLeftPanel()
@@ -552,7 +561,8 @@ void MainWindow::setupQueueSection()
     m_queueTable->setColumnWidth(COL_ML, 50);          // - ML: 50px
     m_queueTable->setColumnWidth(COL_SAVED, 55);       // Saved: 55px
 
-    m_queueTable->setMinimumHeight(140);
+    m_queueTable->setMinimumHeight(qMax(70, header->sizeHint().height() +
+        2 * m_queueTable->verticalHeader()->defaultSectionSize() + 2 * m_queueTable->frameWidth()));
 
     layout->addWidget(m_queueTable);
 }
@@ -615,8 +625,8 @@ void MainWindow::setupStatusSection()
     layout->setSpacing(4);
 
     m_statusText = new QTextEdit(m_centralWidget);
-    m_statusText->setMinimumHeight(120);  // Increased from 100
-    // Removed maximum height to allow expansion
+    m_statusText->setMinimumHeight(qMax(60, 3 * m_statusText->fontMetrics().lineSpacing() +
+        2 * m_statusText->frameWidth() + 8));
     m_statusText->setReadOnly(true);
 
     layout->addWidget(m_statusText);

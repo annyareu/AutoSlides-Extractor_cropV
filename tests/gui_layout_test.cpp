@@ -1,0 +1,121 @@
+// Instantiate the actual desktop widgets; no mock layout or personal data.
+#include "mainwindow.h"
+#include "settingsdialog.h"
+#include "configmanager.h"
+#include <QApplication>
+#include <QStyleFactory>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QGroupBox>
+#include <QPushButton>
+#include <QFont>
+#include <QTabWidget>
+#include <QImage>
+#include <QPixmap>
+#include <QDebug>
+#include <QLayout>
+
+#define CHECK(condition) do { if (!(condition)) { qCritical() << "GUI FAIL:" << #condition; return false; } } while (false)
+
+static bool checkButtons(MainWindow& window)
+{
+    QGroupBox* input = nullptr;
+    for (auto* group : window.findChildren<QGroupBox*>())
+        if (group->title() == "Video Input") input = group;
+    CHECK(input);
+    const QStringList expected{"Add Videos", "Remove Selected", "Set Analysis Areas...",
+                               "Motion Review...", "Scenarios..."};
+    QStringList seen;
+    for (auto* button : input->findChildren<QPushButton*>()) {
+        CHECK(button->isVisible());
+        const QRect rect(button->mapTo(input, QPoint()), button->size());
+        if (button->height() < button->minimumSizeHint().height() ||
+            !input->rect().contains(rect)) {
+            qCritical() << "Clipped Video Input button" << button->text()
+                        << rect << button->minimumSizeHint() << input->size();
+            return false;
+        }
+        seen << button->text();
+    }
+    CHECK(seen.size() == expected.size());
+    for (const auto& text : expected) CHECK(seen.count(text) == 1);
+    for (auto* button : window.findChildren<QPushButton*>()) {
+        if (!button->isVisible()) continue;
+        if (button->height() < button->minimumSizeHint().height()) {
+            qCritical() << "Clipped main-window button" << button->text()
+                        << button->size() << button->minimumSizeHint();
+            return false;
+        }
+    }
+    qInfo() << "Main window geometry PASS" << window.size() << "Video Input" << input->size();
+    return true;
+}
+
+static bool checkGui(QApplication& app, const QFont& base, qreal scale, const QString& captureDir)
+{
+    auto font = base;
+    if (font.pointSizeF() > 0) font.setPointSizeF(font.pointSizeF() * scale);
+    else font.setPixelSize(qMax(1, qRound(font.pixelSize() * scale)));
+    app.setFont(font);
+    MainWindow window;
+    window.show();
+    app.processEvents();
+    for (const auto& requested : {QSize(960,720), QSize(960,700), QSize(1280,900)}) {
+        window.resize(requested);
+        app.processEvents();
+        CHECK(checkButtons(window));
+    }
+    if (scale == 1.0) {
+        window.resize(960,720);
+        app.processEvents();
+        CHECK(window.grab().save(QDir(captureDir).filePath("main-window.png")));
+    }
+    ConfigManager manager;
+    SettingsDialog dialog(manager.loadConfig(), &manager, 0, &window);
+    dialog.show();
+    app.processEvents();
+    auto* tabs = dialog.findChild<QTabWidget*>();
+    CHECK(tabs);
+    for (int i = 0; i < tabs->count(); ++i) {
+        tabs->setCurrentIndex(i);
+        app.processEvents();
+        // Keep the existing button set and verify the footer is not clipped.
+        QStringList found;
+        for (auto* button : dialog.findChildren<QPushButton*>()) {
+            if (!button->isVisible()) continue;
+            const auto text=button->text();
+            if (text == "Open INI" || text == "Reload INI" ||
+                text == "Import INI..." || text == "Export INI...") {
+                CHECK(button->height() >= button->minimumSizeHint().height());
+                CHECK(dialog.rect().contains(QRect(button->mapTo(&dialog,QPoint()),button->size())));
+                found << text;
+            }
+        }
+        CHECK(found.size()==4);
+        if (scale == 1.0 && i == 0)
+            CHECK(dialog.grab().save(QDir(captureDir).filePath("settings.png")));
+        if (scale == 1.0 && tabs->tabText(i) == "CLI")
+            CHECK(dialog.grab().save(QDir(captureDir).filePath("settings-cli.png")));
+    }
+    dialog.reject();
+    window.hide();
+    return true;
+}
+
+int main(int argc, char** argv)
+{
+    QTemporaryDir root;
+    if (!root.isValid()) return 1;
+    qputenv("ASE_SETTINGS_FILE", QDir(root.path()).filePath("settings.ini").toUtf8());
+    QApplication app(argc, argv);
+    app.setApplicationName("AutoSlides Extractor");
+    app.setOrganizationName("AutoSlidesExtractor");
+    app.setStyle(QStyleFactory::create("Fusion"));
+    const QString captureDir = QDir::current().filePath("gui-check");
+    if (!QDir().mkpath(captureDir)) return 1;
+    const auto base = app.font();
+    for (const auto scale : {1.0, 1.25, 1.5})
+        if (!checkGui(app,base,scale,captureDir)) return 1;
+    qInfo() << "Desktop GUI geometry PASS at 100%, 125%, 150% fonts; real widget captures:" << captureDir;
+    return 0;
+}
