@@ -1,9 +1,8 @@
 #include "motionreview.h"
 #include "motionmap.h"
 #include "hardwaredecoder.h"
-#include "screenactivity.h"
+#include "screenanalysis.h"
 #include "cornerpreview.h"
-#include "paneltracker.h"
 #include <QCoreApplication>
 #include <QImage>
 #include <cmath>
@@ -82,6 +81,7 @@ public:
     {
         colored_ = std::move(colored);
         showMarks_ = showMarks;
+        if (!showMarks) selected_ = -1;
         update();
     }
 
@@ -109,6 +109,15 @@ public:
 
     void jump(bool forward)
     {
+        if (!showMarks_) {
+            if (forward) {
+                for (auto r : colored_) if (r.start > position_) { seek(r.start); return; }
+            } else {
+                for (auto i=colored_.rbegin(); i!=colored_.rend(); ++i)
+                    if (i->start < position_) { seek(i->start); return; }
+            }
+            return;
+        }
         if (forward) {
             for (int i = 0; i < int(marks_.size()); ++i) {
                 if (marks_[i].start > position_) { select(i); seek(marks_[i].start); return; }
@@ -515,7 +524,7 @@ std::optional<Range> editRange(QWidget* parent, const QString& title, Range init
 }
 
 bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regions,Time duration,
-              Time minimum,int delta,std::vector<Range>& output,QString& error) {
+              Time minimum,int delta,MotionMap::Review edits,std::vector<Range>& output,QString& error) {
     HardwareDecoder decoder;
     std::atomic<bool> cancel{false},done{false};std::atomic<int> percent{0};
     std::vector<Range> found;QString failure;
@@ -533,21 +542,11 @@ bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regio
                 throw std::runtime_error("Cannot open source");
             qint64 span=0;
             if(!decoder.motionVideoSpan(span)||span!=duration)throw std::runtime_error("Source clock changed");
-            ASEScreen::Detector detector(duration, minimum, delta);
-            ASEScreen::PanelTracker tracker;
-            AnalysisRegions mapped;bool initialized=false;
+            edits.automatic=true;
+            ASEScreen::Analysis detector(duration,edits.frameSize,regions,edits,minimum,delta);
             const bool ok=decoder.scanMotionFrames([&](const cv::Mat& image,qint64 t){
                 if(cancel)return false;
-                if(!initialized){mapped=regions.toFrameSize(QSize(image.cols,image.rows));initialized=true;}
-                cv::Mat local = mapped.active() ? mapped.comparisonImage(image) : image;
-                if(!mapped.active()){
-                    auto p=tracker.observe(image.data,image.step[0],image.cols,image.rows,t);
-                    if(p.width){
-                        local=image.clone();
-                        local(cv::Rect(p.x,p.y,p.width,p.height)).setTo(cv::Scalar::all(0));
-                    }
-                }
-                detector.observe(local.data, local.step, local.cols, local.rows, t);
+                detector.observe(image,t);
                 percent = int(100.0 * double(t) / double(duration));
                 return !cancel;
             }, 960);
@@ -565,7 +564,8 @@ bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regio
 }
 
 bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegions& regions,
-                     const QString& suggestedMap, const QString& fallbackMap)
+                     const QString& suggestedMap, const QString& fallbackMap,
+                     const QString& captureReport)
 {
     HardwareDecoder probe;
     qint64 durationUs = 0;
@@ -720,14 +720,36 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         }
         preview.seek(std::min(position, duration - 1), std::move(visible));
     };
+    // Only display the analysis of this source and these masks. The report
+    // remains read-only. Switching modes never silently rewrites manual marks.
+    std::optional<std::vector<Range>> automaticRanges;
+    QJsonArray analysisMasks;
+    if (!captureReport.isEmpty()) {
+        QFile file(captureReport);
+        if (file.open(QIODevice::ReadOnly)) {
+            const auto data=QJsonDocument::fromJson(file.readAll()).object();
+            if (data.value("version").toInt()==1 && data.value("origin").toString()=="automatic"
+                && data.value("source").toObject()==sourceId && data.value("analysisRegions").toObject()==roi
+                && data.value("freezeMasks").isArray()) {
+                try {
+                    analysisMasks=data.value("freezeMasks").toArray();
+                    automaticRanges=MotionMap::Detail::decodeRanges(data.value("intervals"),duration);
+                } catch (const std::exception&) { /* Ignore invalid optional reports. */ }
+            }
+        }
+    }
     auto refresh = [&] {
         const auto kept = MotionMap::keptRanges(review, duration);
         cutTrack->display(kept);
-        motionTrack->display(review.automatic ? std::vector<Range>{} : review.motion, !review.automatic);
+        const bool current=automaticRanges && analysisMasks==MotionMap::activeMasks(review);
+        if (review.automatic) motionTrack->display(current ? *automaticRanges : std::vector<Range>{},false);
+        else motionTrack->display(review.motion);
         if (kept.empty()) cutStatus->setText("No video selected");
         else if (kept.size() == 1 && kept.front() == Range{0, duration}) cutStatus->setText("Whole video");
         else cutStatus->setText(QString("%1 kept · AAC audio").arg(qulonglong(kept.size())));
-        if (review.automatic) motionStatus->setText("Detect during export");
+        if (review.automatic) motionStatus->setText(current
+            ? QString("%1 detected at last export").arg(qulonglong(automaticRanges->size()))
+            : QStringLiteral("Detect during export"));
         else if (review.motion.empty()) motionStatus->setText("Changes only");
         else motionStatus->setText(QString("%1 marked").arg(qulonglong(review.motion.size())));
         cutStatus->setToolTip("Green ranges appear in the final video, in source order, with their audio.");
@@ -743,6 +765,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         else freezeList->setCurrentIndex(std::clamp(selected, 0, int(review.freezes.size()) - 1));
         freezeList->setEnabled(!review.freezes.empty());
         freezeActions->setEnabled(!review.freezes.empty());
+        refresh();
     };
     auto refreshModes = [&] {
         const QSignalBlocker cutBlock(cutMode);
@@ -863,6 +886,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     };
     QObject::connect(freezeEnabled, &QCheckBox::toggled, &dialog, [&](bool enabled) {
         review.freezeEnabled = enabled;
+        refresh();
         seek(position);
     });
     QObject::connect(freezeList, &QComboBox::activated, &dialog, [&](int index) {
@@ -1000,7 +1024,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             return;
         QString error;
         std::vector<Range> found;
-        if (!autoScan(&dialog, source, mapped, duration, std::llround(minimumStill * second), motionTolerance, found, error)) {
+        if (!autoScan(&dialog, source, mapped, duration, std::llround(minimumStill * second), motionTolerance, review, found, error)) {
             status->setText(error);
             return;
         }

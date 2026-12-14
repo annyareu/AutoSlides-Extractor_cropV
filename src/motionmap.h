@@ -167,6 +167,16 @@ inline bool write(const QString& path, const QJsonObject& data) {
 }
 }
 
+inline QJsonArray activeMasks(const Review& review) {
+    QJsonArray masks;
+    if (review.freezeEnabled) for (const auto& freeze:review.freezes) {
+        auto item=Detail::encodeRange(freeze.range);
+        item["rect"]=AnalysisRegions::rectToJson(freeze.rect);
+        masks.append(item);
+    }
+    return masks;
+}
+
 inline Review loadReview(const QString& motionPath, const QJsonObject& id,
                          QJsonObject* roi = nullptr, bool requireReviewed = true) {
     const auto review = reviewPath(motionPath);

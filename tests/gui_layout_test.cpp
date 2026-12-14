@@ -18,6 +18,7 @@
 #define CHECK(condition) do { if (!(condition)) { qCritical() << "GUI FAIL:" << #condition; return false; } } while (false)
 
 #include "review_files_test.h"
+#include "editor_test.h"
 
 static bool checkButtons(MainWindow& window)
 {
@@ -119,7 +120,7 @@ int main(int argc, char** argv)
     app.setStyle(QStyleFactory::create("Fusion"));
     const QString captureDir = QDir::current().filePath("gui-check");
     if (!QDir().mkpath(captureDir)) return 1;
-    if (!checkReviewFiles()) return 1;
+    if (!checkReviewFiles() || !checkVideoEditor(captureDir)) return 1;
     const auto base = app.font();
     for (const auto scale : {1.0, 1.25, 1.5})
         if (!checkGui(app,base,scale,captureDir)) return 1;

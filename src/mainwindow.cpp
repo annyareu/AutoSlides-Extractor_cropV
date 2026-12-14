@@ -482,7 +482,9 @@ void MainWindow::setupVideoInputSection()
         if(!video)return;
         const auto target=MotionMap::sidecar(video->filePath);
         const auto fallback=MotionMap::preferredReview(video->filePath,video->outputDirectory);
-        if(runMotionReview(this,video->filePath,video->analysisRegions,target,fallback)){
+        const auto report=video->outputDirectory.isEmpty() ? QString() :
+            QDir(video->outputDirectory).filePath(QFileInfo(video->filePath).completeBaseName()+".screen.mp4.capture.json");
+        if(runMotionReview(this,video->filePath,video->analysisRegions,target,fallback,report)){
             video->captureMode=CaptureMode::Reviewed;
             queueNewPass(row);
             m_statusText->append("Edits attached to "+video->fileName+

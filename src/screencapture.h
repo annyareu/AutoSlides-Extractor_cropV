@@ -1,8 +1,7 @@
 #pragma once
 #include "captureplan.h"
 #include "motionmap.h"
-#include "screenactivity.h"
-#include "paneltracker.h"
+#include "screenanalysis.h"
 #include "hardwaredecoder.h"
 
 // Plan against decoded source frames, independently of slide extraction,
@@ -46,50 +45,15 @@ struct ScreenCapture {
         if(keep.empty()) throw std::runtime_error("No video selected");
         trimmed=CapturePlan::length(keep)!=duration;
         std::vector<CapturePlan::Observation> observed;
-        ASEScreen::Detector detector(duration);
-        ASEScreen::PanelTracker tracker;
-        AnalysisRegions mapped,geometry;
-        geometry.referenceSize=size;
-        std::vector<cv::Rect> masks;
-        std::vector<bool> active(review.freezes.size(),false);
+        ASEScreen::Analysis analysis(duration,size,regions,review);
         bool ok=decoder.scanMotionFrames([&](const cv::Mat& image,qint64 t){
             if(progress && !progress(.32*double(t)/duration)){stopped=true;return false;}
-            if(observed.empty()){
-                const QSize target(image.cols,image.rows);
-                mapped=regions.toFrameSize(target);
-                for(const auto& freeze:review.freezes) {
-                    const QRect r=geometry.scaledRect(freeze.rect,target);
-                    masks.emplace_back(r.x(),r.y(),r.width(),r.height());
-                }
-            }
-            cv::Mat view=image;
-            bool boundary=false;
-            if(review.freezeEnabled){
-                for(size_t i=0;i<review.freezes.size();++i){
-                    const auto range=review.freezes[i].range;
-                    const bool enabled=t>=range.start && t<range.end;
-                    if(enabled!=active[i]){active[i]=enabled;boundary=true;}
-                    if(enabled) {
-                        if(view.data==image.data)view=image.clone();
-                        view(masks[i]).setTo(cv::Scalar::all(0));
-                    }
-                }
-            }
-            if(mapped.active())view=mapped.comparisonImage(view);
-            else if(review.automatic && !review.freezeEnabled) {
-                auto p=tracker.observe(image.data,image.step[0],image.cols,image.rows,t);
-                if(p.width) {
-                    view=image.clone();
-                    view(cv::Rect(p.x,p.y,p.width,p.height)).setTo(cv::Scalar::all(0));
-                    ++insetFrames;
-                }
-            }
-            bool changed=detector.observe(view.data,view.step[0],view.cols,view.rows,t);
-            observed.push_back({t,changed||boundary});
+            observed.push_back({t,analysis.observe(image,t)});
             return true;
         },960);
         if(!ok) throw std::runtime_error(decoder.getLastError());
-        live=review.automatic ? detector.finish() : review.motion;
+        insetFrames=analysis.insetFrames;
+        live=review.automatic ? analysis.finish() : review.motion;
         frames=CapturePlan::select(observed,keep,live,Time(repeatSeconds)*1000000);
         if(frames.empty())throw std::runtime_error("No screen frames to encode");
     }
@@ -131,7 +95,8 @@ struct ScreenCapture {
 
     bool saveAnalysis(const QString& path,const AnalysisRegions& regions) const {
         return MotionMap::Detail::write(path,{{"version",1},{"source",identity},
-            {"analysisRegions",MotionMap::regionObject(regions)},{"reviewed",false},
+            {"analysisRegions",MotionMap::regionObject(regions.toFrameSize(size))},{"reviewed",false},
+            {"freezeMasks",MotionMap::activeMasks(review)},
             {"intervals",MotionMap::Detail::encodeRanges(live)},
             {"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",qint64(frames.size())},
             {"origin",review.automatic?"automatic":"editor"}});
