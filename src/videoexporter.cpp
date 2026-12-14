@@ -370,6 +370,11 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     auto options=requested;
     const bool screen=options.screenCapture;
     ScreenCapture capture;
+    if((screen && options.smartCopy) || (!screen && options.applyReview)) {
+        VideoExportResult invalid;
+        invalid.error="Conflicting video export modes";
+        return invalid;
+    }
     if (options.smartCopy)
         return SmartCopyExporter::exportFolder(slidesDir, outputPath, options, progress);
     VideoExportResult result;

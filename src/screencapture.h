@@ -2,6 +2,7 @@
 #include "captureplan.h"
 #include "motionmap.h"
 #include "screenactivity.h"
+#include "paneltracker.h"
 #include "hardwaredecoder.h"
 
 // Plan against decoded source frames, independently of slide extraction,
@@ -16,6 +17,7 @@ struct ScreenCapture {
     QSize size;
     qint64 duration=0;
     bool trimmed=false, stopped=false;
+    qint64 insetFrames=0;
     double fps=0;
 
     template<class Progress>
@@ -45,6 +47,7 @@ struct ScreenCapture {
         trimmed=CapturePlan::length(keep)!=duration;
         std::vector<CapturePlan::Observation> observed;
         ASEScreen::Detector detector(duration);
+        ASEScreen::PanelTracker tracker;
         AnalysisRegions mapped,geometry;
         geometry.referenceSize=size;
         std::vector<cv::Rect> masks;
@@ -73,6 +76,14 @@ struct ScreenCapture {
                 }
             }
             if(mapped.active())view=mapped.comparisonImage(view);
+            else if(review.automatic && !review.freezeEnabled) {
+                auto p=tracker.observe(image.data,image.step[0],image.cols,image.rows,t);
+                if(p.width) {
+                    view=image.clone();
+                    view(cv::Rect(p.x,p.y,p.width,p.height)).setTo(cv::Scalar::all(0));
+                    ++insetFrames;
+                }
+            }
             bool changed=detector.observe(view.data,view.step[0],view.cols,view.rows,t);
             observed.push_back({t,changed||boundary});
             return true;
@@ -122,7 +133,7 @@ struct ScreenCapture {
         return MotionMap::Detail::write(path,{{"version",1},{"source",identity},
             {"analysisRegions",MotionMap::regionObject(regions)},{"reviewed",false},
             {"intervals",MotionMap::Detail::encodeRanges(live)},
-            {"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",qint64(frames.size())},
+            {"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",qint64(frames.size())},
             {"origin",review.automatic?"automatic":"editor"}});
     }
 };

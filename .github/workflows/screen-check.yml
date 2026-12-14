@@ -1,0 +1,36 @@
+name: Screen capture native check
+on:
+  push:
+    branches: [ase/auto-motion-editor]
+    paths: ['src/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/screen-check.yml']
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install distribution development libraries
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config qt6-base-dev libopencv-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev fonts-dejavu-core
+      - name: Build native capture and GUI tests
+        run: |
+          cmake -S . -B build -G Ninja -DAUTOSLIDES_REGION_TESTS=ON -DCOMPILER_SUPPORTS_AVX512=OFF
+          cmake --build build --parallel 3 --target AutoSlidesExtractor AutoSlidesScreenExportTests AutoSlidesGuiTests
+      - name: Exercise capture and GUI
+        run: ctest --test-dir build -R 'screen_capture_export|desktop_gui_geometry' --output-on-failure
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: capture-native-tests-debian13
+          path: |
+            build/AutoSlidesExtractor
+            build/AutoSlidesScreenExportTests
+            build/gui-check/*.png
+          retention-days: 3
+          if-no-files-found: warn

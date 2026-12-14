@@ -45,8 +45,11 @@ public:
             (!anchor_.empty() && (w != width_ || h != height_)))
             throw std::invalid_argument("Invalid or changing screen geometry");
         const auto row = std::size_t(w) * 3;
-        const bool changed = anchor_.empty() || different(bgr, stride);
-        runs_.observe(t, changed);
+        bool substantial=anchor_.empty();
+        const bool changed = anchor_.empty() || different(bgr, stride, substantial);
+        // Keep a single character or click at its PTS. A blinking caret
+        // alone must not extend a live interval for minutes.
+        runs_.observe(t, changed && substantial);
         if (changed) {
             width_ = w; height_ = h;
             anchor_.resize(row * h);
@@ -58,7 +61,7 @@ public:
     std::vector<MotionPlan::Range> finish() { return runs_.finish(); }
 
 private:
-    bool different(const unsigned char* bgr, std::size_t stride) const {
+    bool different(const unsigned char* bgr, std::size_t stride, bool& substantial) const {
         // Count local support, not a whole-image average: a few letters can
         // change in a large, otherwise stationary IDE window. Dense, low
         // contrast panels matter too. Ignore isolated compression speckles.
@@ -96,7 +99,7 @@ private:
                     detail += clear;
                     fill += mid;
                 }
-                if (area > 2 * side * side) return true;
+                if (area > 2 * side * side) { substantial=true; return true; }
             }
         }
         if (contrast < 7 && detail < 18 && fill < 55 && area < 180) return false;
@@ -109,6 +112,7 @@ private:
             && area < side * side && contrast >= 4 && large <= 4 * small
             && (std::abs(brighter.cx - darker.cx) >= 2 ||
                 std::abs(brighter.cy - darker.cy) >= 2);
+        substantial = area >= 180 || detail >= 64 || fill >= 100;
         return !pointer;
     }
     MotionPlan::StableRuns runs_;

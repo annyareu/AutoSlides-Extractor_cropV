@@ -3,6 +3,7 @@
 #include "hardwaredecoder.h"
 #include "screenactivity.h"
 #include "cornerpreview.h"
+#include "paneltracker.h"
 #include <QCoreApplication>
 #include <QImage>
 #include <cmath>
@@ -533,11 +534,19 @@ bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regio
             qint64 span=0;
             if(!decoder.motionVideoSpan(span)||span!=duration)throw std::runtime_error("Source clock changed");
             ASEScreen::Detector detector(duration, minimum, delta);
+            ASEScreen::PanelTracker tracker;
             AnalysisRegions mapped;bool initialized=false;
             const bool ok=decoder.scanMotionFrames([&](const cv::Mat& image,qint64 t){
                 if(cancel)return false;
                 if(!initialized){mapped=regions.toFrameSize(QSize(image.cols,image.rows));initialized=true;}
-                const cv::Mat local = mapped.active() ? mapped.comparisonImage(image) : image;
+                cv::Mat local = mapped.active() ? mapped.comparisonImage(image) : image;
+                if(!mapped.active()){
+                    auto p=tracker.observe(image.data,image.step[0],image.cols,image.rows,t);
+                    if(p.width){
+                        local=image.clone();
+                        local(cv::Rect(p.x,p.y,p.width,p.height)).setTo(cv::Scalar::all(0));
+                    }
+                }
                 detector.observe(local.data, local.step, local.cols, local.rows, t);
                 percent = int(100.0 * double(t) / double(duration));
                 return !cancel;
@@ -639,7 +648,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* motionMode = new QComboBox(&dialog);
     motionMode->addItems({"Automatic", "Use marked ranges"});
     motionMode->setAccessibleName("Original motion selection");
-    motionMode->setToolTip("Marked ranges retain the original motion. Other kept ranges use slides.");
+    motionMode->setToolTip("Marked ranges retain the original motion. Elsewhere, only detected screen changes are shown.");
     motionHeader->addWidget(motionMode);
     auto* scan = button(motionHeader, "Find motion");
     auto* motionActions = button(motionHeader, "Ranges");
@@ -717,9 +726,9 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         motionTrack->display(review.automatic ? std::vector<Range>{} : review.motion, !review.automatic);
         if (kept.empty()) cutStatus->setText("No video selected");
         else if (kept.size() == 1 && kept.front() == Range{0, duration}) cutStatus->setText("Whole video");
-        else cutStatus->setText(QString("%1 kept").arg(qulonglong(kept.size())));
+        else cutStatus->setText(QString("%1 kept · AAC audio").arg(qulonglong(kept.size())));
         if (review.automatic) motionStatus->setText("Detect during export");
-        else if (review.motion.empty()) motionStatus->setText("Slides throughout");
+        else if (review.motion.empty()) motionStatus->setText("Changes only");
         else motionStatus->setText(QString("%1 marked").arg(qulonglong(review.motion.size())));
         cutStatus->setToolTip("Green ranges appear in the final video, in source order, with their audio.");
         motionStatus->setToolTip("Blue ranges keep the original moving image when they intersect the kept video.");
@@ -919,7 +928,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* options = new QMenu(advanced);
     advanced->setMenu(options);
     auto* detectionOptions = options->addAction("Motion detection settings…");
-    auto* import = options->addAction("Import motion ranges…");
+    auto* importMotion = options->addAction("Import motion ranges…");
     auto* exportMotion = options->addAction("Export motion ranges…");
     QObject::connect(detectionOptions, &QAction::triggered, &dialog, [&] {
         stopPlayback();
@@ -944,7 +953,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             motionTolerance = tolerance->value();
         }
     });
-    QObject::connect(import, &QAction::triggered, &dialog, [&] {
+    QObject::connect(importMotion, &QAction::triggered, &dialog, [&] {
         stopPlayback();
         const auto name = QFileDialog::getOpenFileName(&dialog, "Import motion ranges", suggestedMap,
                                                       "Saved motion ranges (*.json)");

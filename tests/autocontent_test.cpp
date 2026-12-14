@@ -1,6 +1,7 @@
 #include "autocontent.h"
 #include "screenactivity.h"
 #include "cornerpanel.h"
+#include "paneltracker.h"
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -66,5 +67,20 @@ int main(){
     const auto inset=panel();
     check(inset.x==286 && inset.y==132 && inset.width==34 && inset.height==48);
     check(ASEScreen::cornerPanel(nullptr,0,320,180).width==0);
+    ASEScreen::PanelTracker tracker;
+    std::vector<unsigned char> panelImage(320*180*3);
+    for(int y=0;y<180;++y)for(int x=0;x<320;++x)
+        std::fill_n(panelImage.data()+3*(320*y+x),3,gray[pitch*y+x]);
+    check(!tracker.observe(panelImage.data(),960,320,180,0).width);
+    check(tracker.observe(panelImage.data(),960,320,180,500000).width==34);
+    std::fill(panelImage.begin(),panelImage.end(),0);
+    check(!tracker.observe(panelImage.data(),960,320,180,533333).width);
+    ASEScreen::Detector blink(4000000);
+    for(int n=0;n<40;++n){
+        auto im=background;
+        if(n%2)paint(im,20,20,2,7,210);
+        check(blink.observe(im.data(),stride,w,h,n*100000));
+    }
+    check(blink.finish().empty());
     std::cout<<"auto content and screen activity tests passed\n";
 }

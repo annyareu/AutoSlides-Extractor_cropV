@@ -4,6 +4,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDataStream>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QDebug>
 #include <algorithm>
@@ -79,6 +81,68 @@ void makeSource(const QString& path) {
     avcheck(av_write_trailer(out), "MP4 trailer");
     sws_freeContext(sws); av_packet_free(&packet); av_frame_free(&frame); avcodec_free_context(&enc);
     avio_closep(&out->pb); avformat_free_context(out);
+}
+
+// Feed the real resampler and AAC encoder three distinct tones. The middle
+// second (880 Hz) must disappear. Measure decoded samples on both sides.
+void writeTones(const QString& path) {
+    constexpr int rate=48000, bytes=4*rate*2;
+    QFile file(path);
+    check(file.open(QIODevice::WriteOnly),"WAV output");
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF",4);out<<quint32(36+bytes);
+    out.writeRawData("WAVEfmt ",8);
+    out<<quint32(16)<<quint16(1)<<quint16(1)<<quint32(rate)<<quint32(rate*2)<<quint16(2)<<quint16(16);
+    out.writeRawData("data",4);out<<quint32(bytes);
+    for(int i=0;i<4*rate;i++){
+        int hz=i<2*rate ? 440 : (i<3*rate ? 880 : 1320);
+        out<<qint16(12000*std::sin(6.283185307179586*hz*i/rate));
+    }
+    check(out.status()==QDataStream::Ok,"Writing WAV failed");
+}
+
+void verifyTones(const QString& path) {
+    AVFormatContext* fmt=nullptr;
+    avcheck(avformat_open_input(&fmt,path.toUtf8().constData(),nullptr,nullptr),"Audio reopen");
+    avcheck(avformat_find_stream_info(fmt,nullptr),"Audio info");
+    int ai=av_find_best_stream(fmt,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
+    check(ai>=0,"No edited audio");
+    auto* stream=fmt->streams[ai];
+    check(stream->codecpar->codec_id==AV_CODEC_ID_AAC && stream->codecpar->sample_rate==48000,"Expected AAC");
+    check(std::abs(stream->duration*av_q2d(stream->time_base)-3.0)<0.025,"Audio duration does not match cuts");
+    const auto* codec=avcodec_find_decoder(AV_CODEC_ID_AAC);
+    check(codec!=nullptr,"AAC decoder");
+    auto* dec=avcodec_alloc_context3(codec);
+    check(dec!=nullptr,"Audio allocation");
+    avcheck(avcodec_parameters_to_context(dec,stream->codecpar),"Audio parameters");
+    avcheck(avcodec_open2(dec,codec,nullptr),"Audio decoder");
+    auto* pkt=av_packet_alloc();
+    auto* frame=av_frame_alloc();
+    check(pkt && frame,"Audio buffers");
+    std::vector<float> samples;
+    auto receive=[&]{
+        while(avcodec_receive_frame(dec,frame)>=0){
+            check(frame->format==AV_SAMPLE_FMT_FLTP,"Unexpected AAC sample format");
+            const auto* channel=reinterpret_cast<const float*>(frame->data[0]);
+            samples.insert(samples.end(),channel,channel+frame->nb_samples);
+            av_frame_unref(frame);
+        }
+    };
+    while(av_read_frame(fmt,pkt)>=0){
+        if(pkt->stream_index==ai){avcheck(avcodec_send_packet(dec,pkt),"Audio packet");receive();}
+        av_packet_unref(pkt);
+    }
+    avcheck(avcodec_send_packet(dec,nullptr),"Flush audio");receive();
+    av_frame_free(&frame);av_packet_free(&pkt);avcodec_free_context(&dec);avformat_close_input(&fmt);
+    check(samples.size()>=143000 && samples.size()<=146000,"Incorrect audio length");
+    auto frequency=[&](int start){
+        int crossings=0;
+        for(int i=start;i<start+9600;++i)if(samples[i]<0 && samples[i+1]>=0)++crossings;
+        return crossings*5;
+    };
+    check(std::abs(frequency(84000)-440)<20 && std::abs(frequency(98000)-1320)<20,
+          "Audio boundary or clip order changed");
 }
 
 struct Decoded { double time; std::vector<unsigned char> rgb; };
@@ -167,6 +231,17 @@ int main(int argc, char** argv) {
         check(difference(at(reviewed, 2.5), at(original, 3.5), 8, 8, 40, 24) < 30, "content after cut lost");
         check(difference(at(reviewed, 1.8), at(original, 1.8), 8, 8, 40, 24) < 30, "content before cut lost");
         check(reviewedResult.durationSeconds > 2.7 && reviewedResult.durationSeconds < 3.3, "cut duration incorrect");
+        opt.audioSourcePath=root+"/audio.wav";
+        writeTones(opt.audioSourcePath);
+        const auto sound=VideoExporter::exportFolder(slides,root+"/joined.mp4",opt);
+        if(!sound.ok)qCritical().noquote()<<sound.error;
+        check(sound.ok,"AAC edit failed");
+        verifyTones(sound.outputPath);
+        opt.applyReview=false;
+        opt.audioSourcePath=source;
+        const auto cancelled=VideoExporter::exportFolder(slides,root+"/cancelled.mp4",opt,
+            [](double p){return p<.4;});
+        check(cancelled.cancelled && !QFileInfo::exists(root+"/cancelled.mp4"),"Cancel published a partial video");
         return 0;
     } catch (const std::exception& e) { qCritical() << e.what(); return 1; }
 }

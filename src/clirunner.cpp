@@ -596,6 +596,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
                        "audio. Implies --write-timeline."));
     QCommandLineOption smartCopyOpt(QStringLiteral("video-smart-copy"),
         QStringLiteral("Use reviewed motion intervals; preserve original H.264/AAC packets. Experimental."));
+    QCommandLineOption captureOpt("video-screen-capture","Analyze source frames for a VFR screen MP4. Copy uncut audio by default.");
+    QCommandLineOption editsOpt("video-apply-edits","Apply source Video Editor changes to screen capture. Cuts use AAC audio.");
     QCommandLineOption autoMotionOpt("video-auto-motion","Automatic unreviewed full-decode content verification; requires Smart Copy.");
     QCommandLineOption motionMapOpt(QStringLiteral("motion-map"),
         QStringLiteral("Explicit reviewed motion-intervals.json for Smart Copy."), QStringLiteral("path"));
@@ -675,6 +677,8 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     parser.addOption(pdfQualityOpt);
     parser.addOption(exportVideoOpt);
     parser.addOption(smartCopyOpt);
+    parser.addOption(captureOpt);
+    parser.addOption(editsOpt);
     parser.addOption(motionMapOpt);parser.addOption(autoMotionOpt);
     parser.addOption(videoHeightOpt);
     parser.addOption(videoCrfOpt);
@@ -968,6 +972,20 @@ bool CliRunner::parseArgs(const QStringList& arguments, QString* errorOut)
     m_videoOptions = VideoExportOptions();
     m_videoOptions.smartCopy = parser.isSet(smartCopyOpt);
     m_videoOptions.autoMotion=parser.isSet(autoMotionOpt);
+    m_videoOptions.screenCapture=parser.isSet(captureOpt);
+    m_videoOptions.applyReview=parser.isSet(editsOpt);
+    if(m_videoOptions.applyReview && !m_videoOptions.screenCapture){
+        *errorOut="--video-apply-edits requires --video-screen-capture";return false;
+    }
+    if(m_videoOptions.screenCapture){
+        if(!m_exportVideo || m_config.compatibleMode || m_videoOptions.smartCopy ||
+           (parser.isSet(videoHeightOpt) && parser.value(videoHeightOpt)!="0")){
+            *errorOut="--video-screen-capture requires --export-video in desktop mode, original size and no Smart Copy";return false;
+        }
+        m_videoOptions.targetHeight=0;
+        m_videoOptions.crf=20;
+        m_videoOptions.audioMode=VideoExportOptions::AudioMode::Copy;
+    }
     if(m_videoOptions.autoMotion&&(!m_videoOptions.smartCopy||parser.isSet(motionMapOpt))){*errorOut="--video-auto-motion requires Smart Copy and no explicit motion map";return false;}
     if ((m_videoOptions.smartCopy && (!m_exportVideo || m_config.compatibleMode)) ||
         (parser.isSet(motionMapOpt) && !m_videoOptions.smartCopy)) {
