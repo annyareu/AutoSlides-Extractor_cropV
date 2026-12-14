@@ -16,7 +16,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build pkg-config qt6-base-dev libopencv-dev \
+            ffmpeg python3 g++ cmake ninja-build pkg-config qt6-base-dev libopencv-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev fonts-dejavu-core
       - name: Build native capture and GUI tests
         run: |
@@ -25,6 +25,12 @@ jobs:
           strip --strip-debug build/AutoSlidesExtractor build/AutoSlidesScreenExportTests
       - name: Exercise capture and GUI
         run: ctest --test-dir build --output-on-failure
+      - name: Check optimized AVC packet handling
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 tests/smartcopy_contract.py --exe build/AutoSlidesExtractor
+          python3 tests/avc_parameter_switch_contract.py --exe build/AutoSlidesExtractor
       - uses: actions/upload-artifact@v6
         if: always()
         with:

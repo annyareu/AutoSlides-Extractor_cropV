@@ -80,7 +80,12 @@ void appendNal(QByteArray& out,const uint8_t* data,int n){
     out.append(prefix,4);out.append(reinterpret_cast<const char*>(data),n);
 }
 bool hasType(const std::vector<Nal>& n,int t){
-    return std::any_of(n.begin(),n.end(),[&](const Nal& x){return x.type()==t;});
+    // GCC 14.2 at -O3 can return false for all three types in a valid
+    // SPS/PPS/SEI/IDR packet with std::any_of here. Keep the validation.
+    for (const auto& unit : n) {
+        if (unit.type() == t) return true;
+    }
+    return false;
 }
 std::vector<QByteArray> parameters(const AVCodecParameters* p){
     const uint8_t* d=p->extradata;const int n=p->extradata_size;
