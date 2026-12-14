@@ -43,6 +43,14 @@ int main(){
     check(!observe(text,6100000));
     check(!observe(text,9000000));
     check(scan.finish()==(std::vector<MotionPlan::Range>{{5850000,6183333}}));
+    // Slow slides must not acquire 30 fps just because the next change
+    // occurs before two seconds. A rapid open/close is still live.
+    ASEScreen::Detector slides(6000000);
+    for(int n=0;n<60;++n) {
+        const auto& im=(n/15)%2 ? menu : background;
+        check(slides.observe(im.data(),stride,w,h,n*100000)==(n%15==0));
+    }
+    check(slides.finish().empty());
     ASEScreen::Detector fade(5000000);
     check(fade.observe(background.data(),stride,w,h,0));
     auto dim=background;

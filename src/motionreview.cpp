@@ -947,7 +947,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         seek(position);
     });
 
-    double minimumStill = 2;
+    double minimumStill = double(ASEScreen::defaultStillUs) / second;
     int motionTolerance = 16;
     auto* options = new QMenu(advanced);
     advanced->setMenu(options);

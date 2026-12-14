@@ -17,7 +17,7 @@ class Analysis {
 public:
     qint64 insetFrames=0;
     Analysis(qint64 duration, QSize size, const AnalysisRegions& areas,
-             const MotionMap::Review& edits, qint64 minimum=2000000, int delta=16)
+             const MotionMap::Review& edits, qint64 minimum=defaultStillUs, int delta=16)
         : review(edits), regions(areas), active(edits.freezes.size(), false),
           detector(duration, minimum, delta) { geometry.referenceSize=size; }
     bool observe(const cv::Mat& image, qint64 t) {

@@ -7,6 +7,9 @@
 // This is the screen-capture policy. The strict Smart Copy verifier in
 // autocontent.h intentionally makes no exceptions for cursor movement.
 namespace ASEScreen {
+// Shorter pauses bridge neighbouring actions. Beyond this gap, hold
+// the last image. Isolated changes are still captured at their exact PTS.
+inline constexpr MotionPlan::Time defaultStillUs = 1250000;
 class Detector {
     using Time = MotionPlan::Time;
     struct Patch {
@@ -35,7 +38,7 @@ public:
     // The image is the BGR8 analysis ROI, already masked. Compare against
     // the last *retained* image so gradual changes accumulate. Never infer
     // frame times from a nominal FPS or from the extraction interval.
-    Detector(Time durationUs, Time minimumStillUs = 2000000, int tolerance = 16)
+    Detector(Time durationUs, Time minimumStillUs = defaultStillUs, int tolerance = 16)
         : runs_(durationUs, minimumStillUs, 150000), tolerance_(tolerance) {
         if (tolerance < 1 || tolerance > 63)
             throw std::invalid_argument("Invalid screen tolerance");
