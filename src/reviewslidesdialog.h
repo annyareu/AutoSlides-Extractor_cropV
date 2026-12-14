@@ -74,6 +74,8 @@ private slots:
     void onRestoreCropSelected();
     void onRemoveDuplicates();
     void onRefreshImages();
+    void refreshAfterReturn();
+    void copySelectedFiles();
 
     // Viewer page
     void onViewerBack();
@@ -107,13 +109,14 @@ private:
     void setupViewerPage();
     void connectSignals();
 
+    void loadTrashEntries();
     void loadCropEntries();
     // Folder name a trash entry belongs to: originalFolder, or "slides_<video>".
     static QString folderNameForEntry(const TrashEntry& entry);
     // Refill m_currentFolderRemoved from m_allEntries for m_currentFolderName.
     void rebuildCurrentFolderRemoved();
     // Reload trash + crop metadata, rebuild the removed list, and rebuild the grid.
-    void reloadCurrentFolderItems();
+    void reloadCurrentFolderItems(bool forceThumbnails = false);
     bool isLivePathCropped(const QString& livePath, CropEntry* outEntry = nullptr) const;
     void enterViewerPage(ReviewItemWidget* item);
     void refreshViewerImage();
@@ -133,7 +136,14 @@ private:
     QString stripSlidesPrefix(const QString& folderName) const;
 
     void enterImagesPage(const QString& folderName);
-    void loadFolderItems();
+    void loadFolderItems(bool keepSelection = false, bool forceThumbnails = false);
+    void showFileMenu(const QString& path, const QPoint& globalPosition);
+    void copyFiles(const QStringList& paths);
+    void copyImage(const QString& path);
+    void openPath(const QString& path, bool reveal = false);
+    void fileUnavailable(const QString& path);
+    QString viewerPath() const;
+    bool viewerFileChanged() const;
     void clearImageGrid();
     void applyImageFilters();
     QList<ReviewItemWidget*> getCheckedItems() const;
@@ -168,6 +178,8 @@ private:
     bool m_viewerIsExtracted = false;
     bool m_viewerIsCropped = false;
     bool m_viewerSelecting = false;
+    qint64 m_viewerFileSize = -1;
+    qint64 m_viewerModifiedMs = -1;
 
     QStackedWidget* m_stack;
 
@@ -184,6 +196,7 @@ private:
     // Images page
     QWidget* m_imagesPage;
     QPushButton* m_backButton;
+    QPushButton* m_openFolderButton;
     QComboBox* m_showFilterCombo;
     QComboBox* m_methodFilterCombo;
     QSlider* m_thumbSizeSlider;

@@ -117,7 +117,10 @@ private:
     QGroupBox* m_videoInputGroup;
     QPushButton* m_addVideosButton;
     QPushButton* m_removeVideoButton;
+    QComboBox* m_captureMode;
+    QPushButton* m_videoEditor;
     QPushButton* m_analysisAreaButton;
+    void queueNewPass(int row);
     QLabel* m_analysisAreaLabel;
 
     // Output Directory Section

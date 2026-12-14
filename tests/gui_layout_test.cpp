@@ -17,14 +17,22 @@
 
 #define CHECK(condition) do { if (!(condition)) { qCritical() << "GUI FAIL:" << #condition; return false; } } while (false)
 
+#include "review_files_test.h"
+
 static bool checkButtons(MainWindow& window)
 {
     QGroupBox* input = nullptr;
     for (auto* group : window.findChildren<QGroupBox*>())
         if (group->title() == "Video Input") input = group;
     CHECK(input);
+    auto* mode = input->findChild<QComboBox*>("captureMode");
+    CHECK(mode && mode->isVisible() && mode->count() == 3);
+    CHECK(mode->itemText(0) == "Slides only" && mode->itemText(1) == "Auto Motion Capture"
+          && mode->itemText(2) == "Apply saved edits");
+    CHECK(mode->height() >= mode->minimumSizeHint().height());
+    CHECK(input->rect().contains(QRect(mode->mapTo(input, QPoint()), mode->size())));
     const QStringList expected{"Add Videos", "Remove Selected", "Set Analysis Areas...",
-                               "Motion Review...", "Scenarios..."};
+                               "Video Editor...", "Scenarios..."};
     QStringList seen;
     for (auto* button : input->findChildren<QPushButton*>()) {
         CHECK(button->isVisible());
@@ -79,19 +87,17 @@ static bool checkGui(QApplication& app, const QFont& base, qreal scale, const QS
     for (int i = 0; i < tabs->count(); ++i) {
         tabs->setCurrentIndex(i);
         app.processEvents();
-        // Keep the existing button set and verify the footer is not clipped.
         QStringList found;
         for (auto* button : dialog.findChildren<QPushButton*>()) {
-            if (!button->isVisible()) continue;
-            const auto text=button->text();
-            if (text == "Open INI" || text == "Reload INI" ||
-                text == "Import INI..." || text == "Export INI...") {
-                CHECK(button->height() >= button->minimumSizeHint().height());
-                CHECK(dialog.rect().contains(QRect(button->mapTo(&dialog,QPoint()),button->size())));
-                found << text;
-            }
+            if (!button->isVisible() || button->text() != "INI file") continue;
+            CHECK(button->height() >= button->minimumSizeHint().height());
+            CHECK(dialog.rect().contains(QRect(button->mapTo(&dialog,QPoint()),button->size())));
+            CHECK(button->menu());
+            for(auto* action:button->menu()->actions())
+                if(!action->isSeparator() && action->isEnabled()) found << action->text();
         }
-        CHECK(found.size()==4);
+        const QStringList expected{"Open INI","Reload INI","Import INI...","Export INI..."};
+        CHECK(found==expected);
         if (scale == 1.0 && i == 0)
             CHECK(dialog.grab().save(QDir(captureDir).filePath("settings.png")));
         if (scale == 1.0 && tabs->tabText(i) == "CLI")
@@ -113,6 +119,7 @@ int main(int argc, char** argv)
     app.setStyle(QStyleFactory::create("Fusion"));
     const QString captureDir = QDir::current().filePath("gui-check");
     if (!QDir().mkpath(captureDir)) return 1;
+    if (!checkReviewFiles()) return 1;
     const auto base = app.font();
     for (const auto scale : {1.0, 1.25, 1.5})
         if (!checkGui(app,base,scale,captureDir)) return 1;

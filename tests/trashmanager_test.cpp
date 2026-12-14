@@ -29,6 +29,14 @@ int main(int argc,char** argv){
     const auto parked=dir.filePath("parked.jpg");check(QFile::rename(trashed,parked),"park");
     check(TrashManager::emptyApplicationTrash(root.path(),true)==0&&TrashManager::getTrashCount(root.path())==1,"missing file record retained");
     check(QFile::rename(parked,trashed),"restore parked");
+    check(dir.rmdir("slides_fixture"), "simulate externally removed folder");
+    check(!TrashManager::restoreFromApplicationTrash(name,root.path()), "restore without folder must fail");
+    check(QFile::exists(trashed) && TrashManager::getTrashCount(root.path()) == 1, "failed restore preserves trash");
+    check(dir.mkdir("slides_fixture"), "return original folder");
+    const auto unknown = QDir(TrashManager::getTrashDirectory(root.path())).filePath("unknown.jpg");
+    check(QFile::copy(trashed,unknown), "create unknown file");
+    check(!TrashManager::restoreFromApplicationTrash("unknown.jpg",root.path()) && QFile::exists(unknown),
+          "unknown trash file must not move to system recycle bin");
     check(TrashManager::restoreFromApplicationTrash(name,root.path()),"restore");
     QFile restored(source);check(restored.open(QIODevice::ReadOnly)&&restored.readAll()=="fixture","restored bytes");
 }

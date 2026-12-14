@@ -2,6 +2,7 @@
 #include "scenario.h"
 #include "motionreview.h"
 #include "motionmap.h"
+#include "settingsstore.h"
 #include "postprocessor.h"
 #include "reviewslidesdialog.h"
 #include "pdfmakerdialog.h"
@@ -445,30 +446,52 @@ void MainWindow::setupVideoInputSection()
     areaRow->addWidget(m_analysisAreaButton);
     areaRow->addWidget(m_analysisAreaLabel, 1);
     layout->addLayout(areaRow);
-    auto* reviewMotion = new QPushButton("Motion Review...", m_leftPanel);
-    reviewMotion->setToolTip("Review motion intervals before hybrid export");
-    layout->addWidget(reviewMotion);
-    connect(reviewMotion, &QPushButton::clicked, this, [this] {
-        if (m_processingThread->isRunning()) return;
-        auto* video = m_videoQueue->getVideo(m_queueTable->currentRow());
-        if (!video) { QMessageBox::information(this, "Motion Review", "Select a video first."); return; }
-        AnalysisRegions regions = video->analysisRegions;
-        QString target=MotionMap::sidecar(video->filePath);
-        if (isCompletedStatus(video->status) && !video->outputDirectory.isEmpty() &&
-            QDir(video->outputDirectory).exists()) {
-            if (!AnalysisRegions::load(video->outputDirectory, regions)) {
-                QMessageBox::warning(this, "Motion Review", "Invalid analysis-regions.json."); return;
-            }
-            target=QDir(video->outputDirectory).filePath("motion-intervals.json");
-            if (!QFileInfo::exists(target) && QFileInfo::exists(MotionMap::sidecar(video->filePath)))
-                target=MotionMap::sidecar(video->filePath);
+    auto* modeRow=new QHBoxLayout;
+    modeRow->addWidget(new QLabel("On Start",m_videoInputGroup));
+    m_captureMode=new QComboBox(m_videoInputGroup);
+    m_captureMode->setObjectName("captureMode");
+    m_captureMode->addItems({"Slides only","Auto Motion Capture","Apply saved edits"});
+    m_captureMode->setToolTip("Per video. Auto creates slides and a screen MP4 from the source, ignoring saved edits. "
+        "Apply saved edits includes cuts and freezes. Uncut sound is copied. Cuts use AAC. "
+        "Slides only skips the MP4. Changing a finished job queues a fresh output folder.");
+    modeRow->addWidget(m_captureMode,1);
+    layout->addLayout(modeRow);
+    auto* actions=new QHBoxLayout;
+    m_videoEditor=new QPushButton("Video Editor...",m_videoInputGroup);
+    m_videoEditor->setToolTip("Choose clips, motion and frozen areas. Apply to use them on Start.");
+    actions->addWidget(m_videoEditor);
+    connect(m_captureMode,&QComboBox::activated,this,[this](int index){
+        if(m_processingThread->isRunning())return;
+        const int row=m_queueTable->currentRow();
+        auto* video=m_videoQueue->getVideo(row);
+        if(!video)return;
+        if(index==int(CaptureMode::Reviewed) &&
+           !QFileInfo::exists(MotionMap::preferredReview(video->filePath,video->outputDirectory))){
+            updateControlButtons();
+            m_videoEditor->click();
+            return;
         }
-        if (runMotionReview(this, video->filePath, regions, target))
-            m_statusText->append("Reviewed motion map saved.");
+        video->captureMode=CaptureMode(index);
+        queueNewPass(row);
+        m_statusText->append(video->fileName+" — "+m_captureMode->currentText());
     });
-
-    auto* scenarios=new QPushButton("Scenarios...",m_leftPanel);
-    layout->addWidget(scenarios);
+    connect(m_videoEditor,&QPushButton::clicked,this,[this]{
+        if(m_processingThread->isRunning())return;
+        const int row=m_queueTable->currentRow();
+        auto* video=m_videoQueue->getVideo(row);
+        if(!video)return;
+        const auto target=MotionMap::sidecar(video->filePath);
+        const auto fallback=MotionMap::preferredReview(video->filePath,video->outputDirectory);
+        if(runMotionReview(this,video->filePath,video->analysisRegions,target,fallback)){
+            video->captureMode=CaptureMode::Reviewed;
+            queueNewPass(row);
+            m_statusText->append("Edits attached to "+video->fileName+
+                ". Start creates a new MP4. Choose Auto Motion Capture to ignore edits.");
+        }
+    });
+    auto* scenarios=new QPushButton("Scenarios...",m_videoInputGroup);
+    actions->addWidget(scenarios);
+    layout->addLayout(actions);
     connect(scenarios,&QPushButton::clicked,this,[this]{
         if(m_processingThread->isRunning())return;
         auto* video=m_videoQueue->getVideo(m_queueTable->currentRow());
@@ -877,15 +900,32 @@ void MainWindow::onRemoveVideoClicked()
     }
 }
 
+void MainWindow::queueNewPass(int row)
+{
+    auto* video=m_videoQueue->getVideo(row);
+    if(!video || m_processingThread->isRunning())return;
+    if(isCompletedStatus(video->status) || video->status==ProcessingStatus::Error) {
+        video->errorMessage.clear();
+        video->decodeReport.clear();
+        video->movedToTrash=video->movedByPHash=video->movedByML=0;
+        video->extractedSlides=0;
+        video->startTime={};video->endTime={};video->processingTimeSeconds=0;
+        m_videoQueue->updateStatus(row,ProcessingStatus::Queued);
+        m_statusText->append("Queued a new pass. Existing results will stay in "+video->outputDirectory);
+    }
+    updateControlButtons();
+}
+
 void MainWindow::onSetAnalysisAreaClicked()
 {
     if (m_processingThread->isRunning()) return;
     const int row = m_queueTable->currentRow();
     auto* video = m_videoQueue->getVideo(row);
-    if (!video || isCompletedStatus(video->status)) return;
+    if (!video) return;
     AnalysisRegions areas = video->analysisRegions;
     if (!editAnalysisRegions(this, video->filePath, areas)) return;
     video->analysisRegions = areas;
+    queueNewPass(row);
     m_statusText->append(QString("Analysis areas for %1: %2 include, %3 exclude")
                         .arg(video->fileName).arg(areas.includes.size()).arg(areas.exclusions.size()));
     updateControlButtons();
@@ -902,6 +942,13 @@ void MainWindow::onStartClicked()
 
     // Save output directory and update processing thread with current config
     saveConfiguration();
+    QSettings exportSettings(SettingsStore::filePath(), QSettings::IniFormat);
+    exportSettings.beginGroup("export/video");
+    for(int row=0;row<m_videoQueue->size();++row){
+        auto* video=m_videoQueue->getVideo(row);
+        video->captureCrf=std::clamp(exportSettings.value("crf",20).toInt(),0,51);
+        video->captureRepeat=std::max(0,exportSettings.value("repeatSeconds",120).toInt());
+    }
     m_processingThread->updateConfig(m_config);
     m_processingThread->startProcessing();
     updateControlButtons();
@@ -1029,7 +1076,10 @@ void MainWindow::onVideoInfoLogged(int videoIndex, const QString& info)
 // Video queue slots
 void MainWindow::onVideoAdded(int index)
 {
-    Q_UNUSED(index)
+    if(auto* video=m_videoQueue->getVideo(index)){
+        video->captureMode=QFileInfo::exists(MotionMap::reviewPath(MotionMap::sidecar(video->filePath)))
+            ? CaptureMode::Reviewed : CaptureMode::Auto;
+    }
     updateQueueTable();
     updateControlButtons();
 }
@@ -1101,7 +1151,10 @@ void MainWindow::updateControlButtons()
     m_enableMLClassificationCheckBox->setEnabled(!isProcessing && m_config.enablePostProcessing);
 #endif
     const auto* selected = m_videoQueue->getVideo(currentRow);
-    m_analysisAreaButton->setEnabled(!isProcessing && selected && !isCompletedStatus(selected->status));
+    m_analysisAreaButton->setEnabled(!isProcessing && selected);
+    m_videoEditor->setEnabled(!isProcessing && selected);
+    m_captureMode->setEnabled(!isProcessing && selected);
+    m_captureMode->setCurrentIndex(selected ? int(selected->captureMode) : -1);
     m_analysisAreaLabel->setText(!selected ? "Select a video" :
         selected->analysisRegions.active()
             ? QString("%1 include / %2 exclude").arg(selected->analysisRegions.includes.size())

@@ -45,6 +45,7 @@ public:
     QString getTrashedFilename() const { return m_trashedFilename; }
     const TrashEntry& getEntry() const { return m_entry; }
 
+    void refreshThumbnail(bool force = false);
     void setThumbnailWidth(int width);
     int thumbnailWidth() const { return m_thumbnailWidth; }
 
@@ -73,7 +74,9 @@ private:
     QString m_imagePath;
     QString m_trashedFilename;
 
-    QPixmap m_originalPixmap;
+    QPixmap m_thumbnailSource;
+    qint64 m_fileSize = -1;
+    qint64 m_modifiedMs = -1;
     int m_thumbnailWidth;
 
     QCheckBox* m_checkbox;

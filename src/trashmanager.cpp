@@ -198,10 +198,8 @@ bool TrashManager::restoreFromApplicationTrash(const QString& trashedFilename,
     QString videoName, slideIndex, method;
     if (!decodeTrashFilename(trashedFilename, videoName, slideIndex, method)) {
         qWarning() << "TrashManager: Cannot restore, failed to decode filename:" << trashedFilename;
-        // Try to move to system trash as fallback
-        if (moveToTrash(trashedPath)) {
-            qInfo() << "TrashManager: Moved undecodable file to system trash:" << trashedFilename;
-        }
+        // A failed Restore must never discard the file or move it to a
+        // different trash location. The user can still copy it manually.
         return false;
     }
 
@@ -214,14 +212,7 @@ bool TrashManager::restoreFromApplicationTrash(const QString& trashedFilename,
     QString originalFolderPath = QDir(baseOutputDir).filePath(originalFolder);
     if (!QDir(originalFolderPath).exists()) {
         qWarning() << "TrashManager: Original folder does not exist:" << originalFolderPath;
-        qWarning() << "TrashManager: Moving to system trash instead:" << trashedFilename;
-
-        // Move to system trash as fallback
-        if (moveToTrash(trashedPath)) {
-            // Remove from metadata
-            TrashMetadata::removeEntry(trashDir, trashedFilename);
-            return false;
-        }
+        qWarning() << "TrashManager: Keeping original trash file and metadata:" << trashedFilename;
         return false;
     }
 

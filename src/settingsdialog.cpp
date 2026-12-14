@@ -12,6 +12,7 @@
 #include <QHeaderView>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QFontDatabase>
 #include <QClipboard>
@@ -71,30 +72,31 @@ void SettingsDialog::setupUI()
     setupAutoCropTab();
     setupCLITab();
 
-    auto* settingsPath = new QLabel(QString("Settings (%1): %2").arg(
+    auto* fileRow = new QHBoxLayout;
+    auto* fileButton = new QPushButton("INI file", this);
+    fileButton->setAutoDefault(false);
+    auto* fileMenu = new QMenu(fileButton);
+    fileButton->setMenu(fileMenu);
+    auto* open = fileMenu->addAction("Open INI");
+    open->setToolTip("Open the current settings file in the default editor.");
+    auto* reload = fileMenu->addAction("Reload INI");
+    reload->setToolTip("Apply the changes saved in the current settings file.");
+    fileMenu->addSeparator();
+    auto* importIni = fileMenu->addAction("Import INI...");
+    auto* exportIni = fileMenu->addAction("Export INI...");
+    exportIni->setToolTip("Save a copy of the active INI file. Apply dialog changes first.");
+    fileRow->addWidget(fileButton, 0, Qt::AlignTop);
+    auto* settingsPath = new QLabel(QString("%1 · %2").arg(
         SettingsStore::modeName(), QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
     settingsPath->setTextFormat(Qt::PlainText);
     settingsPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     settingsPath->setWordWrap(true);
-    m_mainLayout->addWidget(settingsPath);
-    auto* fileRow = new QHBoxLayout();
-    auto* importButton = new QPushButton("Import INI...", this);
-    auto* exportButton = new QPushButton("Export INI...", this);
-    exportButton->setToolTip("Export saved settings. Apply changes first.");
-    auto* openButton = new QPushButton("Open INI", this);
-    openButton->setToolTip("Open the actual settings file in the default editor, not its folder.");
-    auto* reloadButton = new QPushButton("Reload INI", this);
-    reloadButton->setToolTip("Read saved manual edits into the application.");
-    fileRow->addWidget(openButton);
-    fileRow->addWidget(reloadButton);
-    fileRow->addWidget(importButton);
-    fileRow->addWidget(exportButton);
-    connect(openButton, &QPushButton::clicked, this, &SettingsDialog::onOpenSettingsFile);
-    connect(reloadButton, &QPushButton::clicked, this, &SettingsDialog::onReloadSettingsFile);
-    fileRow->addStretch();
+    fileRow->addWidget(settingsPath, 1);
     m_mainLayout->addLayout(fileRow);
-    connect(importButton, &QPushButton::clicked, this, &SettingsDialog::onImportSettings);
-    connect(exportButton, &QPushButton::clicked, this, &SettingsDialog::onExportSettings);
+    connect(open, &QAction::triggered, this, &SettingsDialog::onOpenSettingsFile);
+    connect(reload, &QAction::triggered, this, &SettingsDialog::onReloadSettingsFile);
+    connect(importIni, &QAction::triggered, this, &SettingsDialog::onImportSettings);
+    connect(exportIni, &QAction::triggered, this, &SettingsDialog::onExportSettings);
 
     // === DIALOG BUTTONS ===
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

@@ -10,6 +10,21 @@
 #include "processingpipeline.h"
 #include "configmanager.h"
 #include "naturalsorter.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QHash>
+#include <QImage>
+#include <QMenu>
+#include <QMimeData>
+#include <QProcess>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QStyle>
+#include <QTimer>
+#include <QToolTip>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -146,6 +161,10 @@ void ReviewSlidesDialog::setupImagesPage()
     m_backButton = new QPushButton("< Back", m_imagesPage);
     topLayout->addWidget(m_backButton);
 
+    m_openFolderButton = new QPushButton(style()->standardIcon(QStyle::SP_DirOpenIcon),
+                                         "Open Folder", m_imagesPage);
+    topLayout->addWidget(m_openFolderButton);
+
     topLayout->addWidget(new QLabel("Show:", m_imagesPage));
     m_showFilterCombo = new QComboBox(m_imagesPage);
     m_showFilterCombo->addItem("Context", static_cast<int>(ShowBoth));
@@ -217,7 +236,7 @@ void ReviewSlidesDialog::setupImagesPage()
     buttonLayout->addStretch();
 
     m_imagesRefreshButton = new QPushButton("Refresh", m_imagesPage);
-    m_imagesRefreshButton->setToolTip("Re-scan extracted slides and trash entries for this folder");
+    m_imagesRefreshButton->setToolTip("Refresh screenshots and trash from disk (F5). Existing selections are kept.");
     buttonLayout->addWidget(m_imagesRefreshButton);
 
     m_closeImagesButton = new QPushButton("Close", m_imagesPage);
@@ -305,6 +324,33 @@ void ReviewSlidesDialog::setupViewerPage()
 
 void ReviewSlidesDialog::connectSignals()
 {
+    // A round trip through Explorer or an external editor can change either
+    // the live folder or the application trash. Never write metadata on refresh.
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && isVisible())
+            QTimer::singleShot(0, this, &ReviewSlidesDialog::refreshAfterReturn);
+    });
+    auto* refresh = new QShortcut(QKeySequence(Qt::Key_F5), this);
+    connect(refresh, &QShortcut::activated, this, [this] {
+        if (m_stack->currentWidget() == m_foldersPage) onRefreshFolders();
+        else if (m_stack->currentWidget() == m_imagesPage) onRefreshImages();
+        else refreshAfterReturn();
+    });
+    auto* copy = new QShortcut(QKeySequence::Copy, this);
+    connect(copy, &QShortcut::activated, this, [this] {
+        if (m_stack->currentWidget() == m_imagesPage) copySelectedFiles();
+        else if (m_stack->currentWidget() == m_viewerPage) copyImage(viewerPath());
+    });
+    m_cropView->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_cropView, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
+        if (!m_viewerSelecting) showFileMenu(viewerPath(), m_cropView->mapToGlobal(point));
+    });
+    connect(m_openFolderButton, &QPushButton::clicked, this, [this] {
+        const QString path = QDir(m_baseOutputDir).filePath(m_currentFolderName);
+        const bool trashOnly = m_showFilterCombo->currentData().toInt() == ShowRemovedOnly;
+        openPath(!trashOnly && QFileInfo(path).isDir() ? path : TrashManager::getTrashDirectory(m_baseOutputDir));
+    });
+
     // Folders page
     connect(m_foldersRefreshButton, &QPushButton::clicked, this, &ReviewSlidesDialog::onRefreshFolders);
     connect(m_folderTable, &QTableWidget::cellChanged, this, &ReviewSlidesDialog::onFolderCheckChanged);
@@ -406,11 +452,28 @@ QString ReviewSlidesDialog::stripSlidesPrefix(const QString& folderName) const
 
 void ReviewSlidesDialog::loadFolders()
 {
-    QString trashDir = TrashManager::getTrashDirectory(m_baseOutputDir);
-    m_allEntries = TrashMetadata::getEntries(trashDir);
+    loadTrashEntries();
     loadCropEntries();
 
     populateFolderTable();
+}
+
+void ReviewSlidesDialog::loadTrashEntries()
+{
+    const auto entries = TrashMetadata::getEntries(TrashManager::getTrashDirectory(m_baseOutputDir));
+    m_allEntries.clear();
+    QSet<QString> seen;
+    // A stale metadata record is not a restorable file. Retain the record on
+    // disk so returning a file from the system recycle bin works on refresh.
+    for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
+        const QString& name = it->trashedFilename;
+        if (seen.contains(name) || name.contains('/') || name.contains('\\')) continue;
+        const QFileInfo file(it->getTrashedPath(m_baseOutputDir));
+        const auto suffix = file.suffix().toLower();
+        if (!file.isFile() || (suffix != "jpg" && suffix != "jpeg" && suffix != "png")) continue;
+        seen.insert(name);
+        m_allEntries.prepend(*it);
+    }
 }
 
 void ReviewSlidesDialog::loadCropEntries()
@@ -437,13 +500,12 @@ void ReviewSlidesDialog::rebuildCurrentFolderRemoved()
     }
 }
 
-void ReviewSlidesDialog::reloadCurrentFolderItems()
+void ReviewSlidesDialog::reloadCurrentFolderItems(bool forceThumbnails)
 {
-    QString trashDir = TrashManager::getTrashDirectory(m_baseOutputDir);
-    m_allEntries = TrashMetadata::getEntries(trashDir);
+    loadTrashEntries();
     loadCropEntries();
     rebuildCurrentFolderRemoved();
-    loadFolderItems();
+    loadFolderItems(true, forceThumbnails);
 }
 
 bool ReviewSlidesDialog::isLivePathCropped(const QString& livePath, CropEntry* outEntry) const
@@ -452,7 +514,7 @@ bool ReviewSlidesDialog::isLivePathCropped(const QString& livePath, CropEntry* o
     QString liveFilename = info.fileName();
     QString liveFolder = info.dir().dirName();
 
-    QRegularExpression re("^slide_(.+)_(\\d{3})\\.jpg$");
+    QRegularExpression re("^slide_(.+)_(\\d{3,})\\.jpg$");
     QRegularExpressionMatch match = re.match(liveFilename);
     if (!match.hasMatch()) return false;
 
@@ -587,15 +649,164 @@ void ReviewSlidesDialog::onToggleSelectFolders()
 
 void ReviewSlidesDialog::onRefreshFolders()
 {
+    const QStringList checked = getCheckedFolderNames();
+    const int scroll = m_folderTable->verticalScrollBar()->value();
     loadFolders();
+    const QSignalBlocker blocker(m_folderTable);
+    for (int row = 0; row < m_folderTable->rowCount(); ++row) {
+        auto* item = m_folderTable->item(row, F_SELECT);
+        if (checked.contains(item->data(Qt::UserRole).toString()))
+            item->setCheckState(Qt::Checked);
+    }
+    m_folderTable->verticalScrollBar()->setValue(scroll);
+    updateFolderSelectionLabel();
 }
 
 void ReviewSlidesDialog::onRefreshImages()
 {
     if (m_currentFolderName.isEmpty()) return;
 
-    // Re-scan trash metadata + crop metadata + folder grid for this folder.
-    reloadCurrentFolderItems();
+    reloadCurrentFolderItems(true);
+}
+
+QString ReviewSlidesDialog::viewerPath() const
+{
+    return m_viewerIsExtracted ? m_viewerLivePath : m_viewerTrashedPath;
+}
+
+bool ReviewSlidesDialog::viewerFileChanged() const
+{
+    const QFileInfo file(viewerPath());
+    return !file.isFile() || file.size() != m_viewerFileSize ||
+           file.lastModified().toMSecsSinceEpoch() != m_viewerModifiedMs;
+}
+
+void ReviewSlidesDialog::refreshAfterReturn()
+{
+    if (!isVisible()) return;
+    if (m_stack->currentWidget() == m_foldersPage) {
+        onRefreshFolders();
+    } else if (m_stack->currentWidget() == m_imagesPage) {
+        reloadCurrentFolderItems();
+    } else if (!QFileInfo(viewerPath()).isFile()) {
+        // Do not let a pending crop recreate an externally deleted file.
+        setViewerCropMode(false);
+        onViewerBack();
+        emit statusMessage("Slide removed outside the application. The list has been refreshed.");
+    } else if (!m_viewerSelecting || viewerFileChanged()) {
+        if (m_viewerSelecting) {
+            setViewerCropMode(false);
+            const auto message = QStringLiteral("This image changed on disk. Select the crop again.");
+            QToolTip::showText(mapToGlobal(rect().center()), message, this);
+            emit statusMessage(message);
+        }
+        loadCropEntries();
+        m_viewerIsCropped = m_viewerIsExtracted && isLivePathCropped(m_viewerLivePath);
+        refreshViewerImage();
+        updateViewerButtons();
+    }
+}
+
+void ReviewSlidesDialog::fileUnavailable(const QString& path)
+{
+    const QString message = QString("File not found: %1. Refreshing from disk.").arg(QFileInfo(path).fileName());
+    emit statusMessage(message);
+    QToolTip::showText(mapToGlobal(rect().center()), message, this);
+    QTimer::singleShot(0, this, &ReviewSlidesDialog::refreshAfterReturn);
+}
+
+void ReviewSlidesDialog::openPath(const QString& path, bool reveal)
+{
+    const QFileInfo file(path);
+    if (!file.exists()) {
+        fileUnavailable(path);
+        return;
+    }
+    const QString absolute = file.absoluteFilePath();
+    if (reveal) {
+#ifdef Q_OS_WIN
+        if (QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(absolute)})) return;
+#elif defined(Q_OS_MACOS)
+        if (QProcess::startDetached("/usr/bin/open", {"-R", absolute})) return;
+#endif
+    }
+    const QString target = reveal ? file.absolutePath() : absolute;
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(target))) {
+        const auto message = QString("Could not open %1. Check the default application.").arg(target);
+        QToolTip::showText(mapToGlobal(rect().center()), message, this);
+        emit statusMessage(message);
+    }
+}
+
+void ReviewSlidesDialog::copySelectedFiles()
+{
+    QStringList paths;
+    for (auto* item : getCheckedItems()) paths << item->getImagePath();
+    copyFiles(paths);
+}
+
+void ReviewSlidesDialog::copyFiles(const QStringList& paths)
+{
+    QList<QUrl> urls;
+    for (const auto& path : paths) {
+        const QFileInfo file(path);
+        if (file.isFile()) urls << QUrl::fromLocalFile(file.absoluteFilePath());
+    }
+    if (!urls.isEmpty()) {
+        auto* data = new QMimeData;
+        data->setUrls(urls);
+        QApplication::clipboard()->setMimeData(data);
+    }
+    if (urls.size() != paths.size())
+        QTimer::singleShot(0, this, &ReviewSlidesDialog::refreshAfterReturn);
+    QString message = paths.isEmpty() ? QStringLiteral("Select slides to copy first.")
+                                      : QString("Copied %1 file(s).").arg(urls.size());
+    if (urls.size() < paths.size()) message += QString(" Missing: %1.").arg(paths.size() - urls.size());
+    emit statusMessage(message);
+    QToolTip::showText(mapToGlobal(QPoint(width() / 2, height() - 50)), message, this);
+}
+
+void ReviewSlidesDialog::copyImage(const QString& path)
+{
+    if (!QFileInfo(path).isFile()) {
+        fileUnavailable(path);
+        return;
+    }
+    const QImage image(path);
+    if (image.isNull()) {
+        const auto message = QString("Cannot read image: %1").arg(QFileInfo(path).fileName());
+        QToolTip::showText(mapToGlobal(rect().center()), message, this);
+        emit statusMessage(message);
+        return;
+    }
+    QApplication::clipboard()->setImage(image);
+    emit statusMessage("Full-resolution image copied to the clipboard.");
+}
+
+void ReviewSlidesDialog::showFileMenu(const QString& path, const QPoint& globalPosition)
+{
+    if (!QFileInfo(path).isFile()) {
+        fileUnavailable(path);
+        return;
+    }
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction("Open Image", this, [this, path] { openPath(path); });
+    menu->addAction("Show in Folder", this, [this, path] { openPath(path, true); });
+    menu->addSeparator();
+    // A right click must not silently change which items Delete would affect.
+    QStringList paths;
+    const bool grid = m_stack->currentWidget() == m_imagesPage;
+    if (grid) {
+        for (auto* item : getCheckedItems()) paths << item->getImagePath();
+    }
+    const bool selected = paths.contains(path);
+    if (!selected) paths = QStringList{path};
+    const auto copyText = paths.size() > 1 ? QString("Copy %1 Selected Files").arg(paths.size())
+                                           : QStringLiteral("Copy File");
+    menu->addAction(copyText + (selected ? "\tCtrl+C" : ""), this, [this, paths] { copyFiles(paths); });
+    menu->addAction(grid ? "Copy Image" : "Copy Image\tCtrl+C", this, [this, path] { copyImage(path); });
+    menu->popup(globalPosition);
 }
 
 void ReviewSlidesDialog::onEmptyTrashFolders()
@@ -701,10 +912,8 @@ void ReviewSlidesDialog::enterImagesPage(const QString& folderName)
     m_currentFolderName = folderName;
     setWindowTitle(QString("Slides Review — %1").arg(stripSlidesPrefix(folderName)));
 
-    rebuildCurrentFolderRemoved();
-
     m_stack->setCurrentIndex(1);
-    loadFolderItems();
+    reloadCurrentFolderItems();
 }
 
 void ReviewSlidesDialog::clearImageGrid()
@@ -716,9 +925,20 @@ void ReviewSlidesDialog::clearImageGrid()
     m_itemWidgets.clear();
 }
 
-void ReviewSlidesDialog::loadFolderItems()
+void ReviewSlidesDialog::loadFolderItems(bool keepSelection, bool forceThumbnails)
 {
-    clearImageGrid();
+    QSet<QString> selected;
+    QHash<QString, ReviewItemWidget*> reusable;
+    const int scroll = keepSelection ? m_scrollArea->verticalScrollBar()->value() : 0;
+    for (auto* widget : m_itemWidgets) {
+        m_gridLayout->removeWidget(widget);
+        if (keepSelection && widget->isChecked()) selected.insert(widget->getImagePath());
+        if (widget->state() == ReviewItemWidget::Extracted)
+            reusable.insert(widget->getImagePath(), widget);
+        else
+            delete widget; // The reason and timestamp may have changed.
+    }
+    m_itemWidgets.clear();
 
     int showFilter = m_showFilterCombo->currentData().toInt();
     QString methodFilter = m_methodFilterCombo->currentData().toString();
@@ -764,13 +984,25 @@ void ReviewSlidesDialog::loadFolderItems()
     });
 
     for (const UnifiedItem& item : items) {
-        ReviewItemWidget* w = item.extracted
-            ? new ReviewItemWidget(item.imagePath, m_gridContainer)
-            : new ReviewItemWidget(item.entry, m_baseOutputDir, m_gridContainer);
-        w->setThumbnailWidth(m_thumbnailWidth);
-        if (item.extracted && isLivePathCropped(item.imagePath)) {
-            w->setCropped(true);
+        auto* w = item.extracted ? reusable.take(item.imagePath) : nullptr;
+        if (w) {
+            const QSignalBlocker blocker(w);
+            w->setChecked(selected.contains(item.imagePath));
+            w->refreshThumbnail(forceThumbnails);
+            const bool cropped = isLivePathCropped(item.imagePath);
+            if (cropped != w->isCropped()) w->setCropped(cropped);
+            m_itemWidgets.append(w);
+            continue;
         }
+        w = item.extracted ? new ReviewItemWidget(item.imagePath, m_gridContainer)
+                           : new ReviewItemWidget(item.entry, m_baseOutputDir, m_gridContainer);
+        w->setChecked(selected.contains(w->getImagePath()));
+        w->setThumbnailWidth(m_thumbnailWidth);
+        if (item.extracted && isLivePathCropped(item.imagePath)) w->setCropped(true);
+        w->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(w, &QWidget::customContextMenuRequested, this, [this, w](const QPoint& point) {
+            showFileMenu(w->getImagePath(), w->mapToGlobal(point));
+        });
         connect(w, &ReviewItemWidget::selectionChanged,
                 this, &ReviewSlidesDialog::onItemSelectionChanged);
         connect(w, &ReviewItemWidget::viewClicked, this, [this, w]() {
@@ -782,8 +1014,21 @@ void ReviewSlidesDialog::loadFolderItems()
         m_itemWidgets.append(w);
     }
 
+    qDeleteAll(reusable);
     m_lastLaidOutColumns = 0;
     relayoutGrid();
+    m_gridLayout->activate();
+    m_scrollArea->verticalScrollBar()->setValue(scroll);
+    const bool showFolder = showFilter != ShowRemovedOnly && QFileInfo(folderPath).isDir();
+    m_openFolderButton->setText(showFolder ? "Open Folder" : "Open Trash");
+    m_openFolderButton->setToolTip(showFolder
+        ? "Open the screenshots folder. Right-click a slide to locate its exact file."
+        : "Open the application trash shared by all videos. Right-click a slide to locate its exact file.");
+    m_openFolderButton->setEnabled(showFolder || !m_currentFolderRemoved.isEmpty());
+    m_emptyTrashFolderButton->setEnabled(!m_currentFolderRemoved.isEmpty());
+    setWindowTitle(QString("Slides Review — %1 — %2 extracted, %3 in trash")
+                       .arg(stripSlidesPrefix(m_currentFolderName))
+                       .arg(countExtractedInFolder(folderPath)).arg(m_currentFolderRemoved.size()));
 
     m_methodFilterCombo->setEnabled(showFilter != ShowExtractedOnly);
 
@@ -864,7 +1109,8 @@ QList<ReviewItemWidget*> ReviewSlidesDialog::getCheckedItems() const
 void ReviewSlidesDialog::updateImageSelectionLabel()
 {
     int n = getCheckedItems().count();
-    m_imageSelectionLabel->setText(QString("Selected: %1 items").arg(n));
+    m_imageSelectionLabel->setText(QString("Selected: %1 / %2").arg(n).arg(m_itemWidgets.size()));
+    m_imageSelectionLabel->setToolTip("Ctrl+C copies selected files. Right-click a slide to copy the image.");
 
     const int total = m_itemWidgets.count();
     const bool allChecked = (total > 0 && n == total);
@@ -934,8 +1180,10 @@ void ReviewSlidesDialog::onToggleSelectImages()
     }
     const bool selectAll = !(total > 0 && checkedCount == total);
     for (ReviewItemWidget* w : m_itemWidgets) {
+        const QSignalBlocker blocker(w);
         w->setChecked(selectAll);
     }
+    onItemSelectionChanged();
 }
 
 void ReviewSlidesDialog::onItemSelectionChanged()
@@ -981,8 +1229,10 @@ void ReviewSlidesDialog::onRestoreSelected()
     if (failCount == 0) {
         emit statusMessage(QString("Restored %1 image(s)").arg(successCount));
     } else {
-        emit statusMessage(QString("Restored %1 image(s), %2 failed - check log for details")
-                           .arg(successCount).arg(failCount));
+        const auto message = QString("Restored %1 image(s). %2 left in trash. Check the original folder and file names.")
+                                 .arg(successCount).arg(failCount);
+        emit statusMessage(message);
+        QToolTip::showText(m_restoreButton->mapToGlobal(QPoint()), message, this);
         qWarning() << "ReviewSlidesDialog: Failed to restore" << failCount << "files:" << failedFiles;
     }
 
@@ -1070,6 +1320,10 @@ void ReviewSlidesDialog::onEmptyTrashCurrentFolder()
 void ReviewSlidesDialog::enterViewerPage(ReviewItemWidget* item)
 {
     if (!item) return;
+    if (!QFileInfo(item->getImagePath()).isFile()) {
+        fileUnavailable(item->getImagePath());
+        return;
+    }
 
     m_viewerSelecting = false;
 
@@ -1101,9 +1355,10 @@ void ReviewSlidesDialog::enterViewerPage(ReviewItemWidget* item)
 
 void ReviewSlidesDialog::refreshViewerImage()
 {
-    QString path = m_viewerIsExtracted ? m_viewerLivePath : m_viewerTrashedPath;
-    QPixmap pix(path);
-    m_cropView->setImage(pix);
+    const QFileInfo file(viewerPath());
+    m_viewerFileSize = file.size();
+    m_viewerModifiedMs = file.lastModified().toMSecsSinceEpoch();
+    m_cropView->setImage(QPixmap::fromImage(QImage(file.filePath())));
     m_cropView->setSelectionMode(false);
 }
 
@@ -1139,9 +1394,8 @@ void ReviewSlidesDialog::onViewerBack()
 {
     if (m_viewerSelecting) return; // Should not be reachable when selecting (button disabled).
     // Refresh metadata + folder grid so any thumbnail changes (cropped image + badge) show up.
-    reloadCurrentFolderItems();
     m_stack->setCurrentIndex(1);
-    setWindowTitle(QString("Slides Review — %1").arg(stripSlidesPrefix(m_currentFolderName)));
+    reloadCurrentFolderItems();
 }
 
 void ReviewSlidesDialog::onStartCrop()
@@ -1172,6 +1426,10 @@ void ReviewSlidesDialog::onStartCrop()
 void ReviewSlidesDialog::onApplyCrop()
 {
     if (!m_viewerIsExtracted || !m_viewerSelecting) return;
+    if (viewerFileChanged()) {
+        refreshAfterReturn();
+        return;
+    }
 
     if (!m_cropView->hasSelection()) {
         emit statusMessage("Draw a crop rectangle before applying");

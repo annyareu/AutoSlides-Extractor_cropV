@@ -16,6 +16,7 @@
 #include <QCryptographicHash>
 #include "videoexporttarget.h"
 #include <QFileInfo>
+#include <QSet>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -270,6 +271,49 @@ struct StillEncoder {
 };
 }
 
+QString SmartCopyExporter::validateRetainedSlides(const TimelineData& timeline, const QString& slidesDir)
+{
+    // Match VideoExporter::buildSegments when a later duplicate pass moves
+    // an earlier representative to trash. Missing canonical files still fail
+    // closed: only an explicit gap authorizes skipping a capture.
+    QMap<QString, QString> targets;
+    for (const auto& event : timeline.events) {
+        const auto it = timeline.resolutions.constFind(event.id);
+        if (it != timeline.resolutions.constEnd() && it->state == "duplicate")
+            targets.insert(event.initialFile, it->duplicateOf);
+    }
+    const QDir folder(slidesDir);
+    for (const auto& event : timeline.events) {
+        if (!std::isfinite(event.changeAt) || !std::isfinite(event.confirmedAt))
+            return QStringLiteral("Invalid slide timestamp");
+        const auto it = timeline.resolutions.constFind(event.id);
+        QString name = event.initialFile;
+        const bool duplicate = it != timeline.resolutions.constEnd() && it->state == "duplicate";
+        if (it != timeline.resolutions.constEnd()) {
+            if (it->state == "gap") continue;
+            if (duplicate) name = it->duplicateOf;
+            else if (it->state == "canonical") {
+                if (!it->file.isEmpty()) name = it->file;
+            } else return QStringLiteral("Unknown timeline event state");
+        }
+        QSet<QString> seen;
+        for (;;) {
+            if (name.isEmpty() || name == "." || name == ".." || name.contains('/') ||
+                name.contains('\\') || QFileInfo(name).fileName() != name)
+                return QStringLiteral("Invalid retained slide name in timeline: %1").arg(name);
+            const QFileInfo file(folder.filePath(name));
+            if (file.isFile()) break;
+            if (seen.contains(name))
+                return QStringLiteral("Circular slide reference in timeline: %1").arg(name);
+            if (file.exists() || !duplicate || !targets.contains(name))
+                return QStringLiteral("Smart Copy needs %1. Restore this file in the slides folder or extract again.").arg(name);
+            seen.insert(name);
+            name = targets.value(name);
+        }
+    }
+    return {};
+}
+
 VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const QString& outputPath,
     const VideoExportOptions& options,const VideoExporter::ProgressFn& progress)
 {
@@ -351,23 +395,8 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             av_packet_unref(packet.get());
         }
         require(ret==AVERROR_EOF,"Source packet scan failed");
-        // A missing retained slide must not silently become the previous one.
-        // Explicit gap events retain the original ASE behavior.
-        for(const auto& event:timeline.events){
-            require(std::isfinite(event.changeAt)&&std::isfinite(event.confirmedAt),"Invalid slide timestamp");
-            const auto it=timeline.resolutions.constFind(event.id);
-            QString name=event.initialFile;
-            if(it!=timeline.resolutions.constEnd()){
-                if(it->state=="gap")continue;
-                if(it->state=="canonical"){if(!it->file.isEmpty())name=it->file;}
-                else if(it->state=="duplicate")name=it->duplicateOf;
-                else throw std::runtime_error("Unknown timeline event state");
-            }
-            require(!name.isEmpty()&&name!="."&&name!=".."&&
-                    QFileInfo(name).fileName()==name&&!name.contains('/')&&!name.contains('\\')&&
-                    QFileInfo(QDir(slidesDir).filePath(name)).isFile(),
-                    "A retained slide is missing or has an invalid filename");
-        }
+        const auto slideError = validateRetainedSlides(timeline, slidesDir);
+        if (!slideError.isEmpty()) throw std::runtime_error(slideError.toStdString());
         QStringList images;
         std::map<Time,int> slideTimes;
         for(const auto& segment:VideoExporter::buildSegments(timeline,slidesDir)){

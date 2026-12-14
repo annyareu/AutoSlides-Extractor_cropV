@@ -2,6 +2,9 @@
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <algorithm>
 #include <cmath>
 
 ReviewItemWidget::ReviewItemWidget(const TrashEntry& entry,
@@ -10,6 +13,7 @@ ReviewItemWidget::ReviewItemWidget(const TrashEntry& entry,
     : QWidget(parent),
       m_state(Removed),
       m_entry(entry),
+      m_imagePath(entry.getTrashedPath(baseOutputDir)),
       m_trashedFilename(entry.trashedFilename),
       m_thumbnailWidth(kDefaultThumbnailWidth)
 {
@@ -18,7 +22,7 @@ ReviewItemWidget::ReviewItemWidget(const TrashEntry& entry,
     m_thumbnailLabel->setStyleSheet(
         "QLabel { background-color: #f0f0f0; border: 2px solid #d32f2f; }");
 
-    m_originalPixmap = QPixmap(entry.getTrashedPath(baseOutputDir));
+    refreshThumbnail();
 
     m_nameLabel->setText(QString("#%1").arg(entry.slideIndex));
     m_methodLabel->setText(QString("Removed · %1").arg(entry.getCategoryDisplayName()));
@@ -30,7 +34,7 @@ ReviewItemWidget::ReviewItemWidget(const TrashEntry& entry,
                         .arg(entry.getCategoryDisplayName())
                         .arg(entry.reason)
                         .arg(entry.timestamp.toString("yyyy-MM-dd hh:mm:ss"));
-    setToolTip(tooltip);
+    setToolTip(tooltip + "\nRight-click to open, locate or copy this file.");
 
     setThumbnailWidth(m_thumbnailWidth);
 }
@@ -47,7 +51,7 @@ ReviewItemWidget::ReviewItemWidget(const QString& imagePath,
     m_thumbnailLabel->setStyleSheet(
         "QLabel { background-color: #f0f0f0; border: 1px solid #ccc; }");
 
-    m_originalPixmap = QPixmap(imagePath);
+    refreshThumbnail();
 
     QFileInfo fileInfo(imagePath);
     QString basename = fileInfo.completeBaseName();
@@ -57,7 +61,7 @@ ReviewItemWidget::ReviewItemWidget(const QString& imagePath,
     m_nameLabel->setText(QString("#%1").arg(index));
     m_methodLabel->setText("Extracted");
     m_methodLabel->setStyleSheet("QLabel { color: palette(text); font-size: 12px; }");
-    setToolTip(fileInfo.fileName());
+    setToolTip(fileInfo.fileName() + "\nRight-click to open, locate or copy this file.");
 
     setThumbnailWidth(m_thumbnailWidth);
 }
@@ -132,12 +136,27 @@ void ReviewItemWidget::setCropped(bool cropped)
     if (m_setBaselineButton) {
         m_setBaselineButton->setVisible(cropped && m_state == Extracted);
     }
-    // Refresh the thumbnail from disk so the displayed image reflects the
-    // current (possibly cropped) live file.
-    if (m_state == Extracted && !m_imagePath.isEmpty()) {
-        m_originalPixmap = QPixmap(m_imagePath);
-        applyThumbnail();
-    }
+    refreshThumbnail();
+}
+
+void ReviewItemWidget::refreshThumbnail(bool force)
+{
+    const QFileInfo file(m_imagePath);
+    const auto modified = file.lastModified().toMSecsSinceEpoch();
+    if (!force && !m_thumbnailSource.isNull() && file.size() == m_fileSize &&
+        modified == m_modifiedMs) return;
+
+    m_fileSize = file.size();
+    m_modifiedMs = modified;
+    // Keep only enough pixels for the largest thumbnail. Decode the full image
+    // separately when the user requests it in the viewer or clipboard.
+    QImageReader reader(m_imagePath);
+    const QSize size = reader.size();
+    const QSize limit(kMaxThumbnailWidth, kMaxThumbnailWidth * 9 / 16);
+    if (size.isValid() && (size.width() > limit.width() || size.height() > limit.height()))
+        reader.setScaledSize(size.scaled(limit, Qt::KeepAspectRatio));
+    m_thumbnailSource = QPixmap::fromImage(reader.read());
+    applyThumbnail();
 }
 
 void ReviewItemWidget::setThumbnailWidth(int width)
@@ -157,8 +176,8 @@ void ReviewItemWidget::setThumbnailWidth(int width)
 void ReviewItemWidget::applyThumbnail()
 {
     int thumbHeight = static_cast<int>(std::round(m_thumbnailWidth * 9.0 / 16.0));
-    if (!m_originalPixmap.isNull()) {
-        QPixmap scaled = m_originalPixmap.scaled(m_thumbnailWidth, thumbHeight,
+    if (!m_thumbnailSource.isNull()) {
+        QPixmap scaled = m_thumbnailSource.scaled(m_thumbnailWidth, thumbHeight,
                                                   Qt::KeepAspectRatio,
                                                   Qt::SmoothTransformation);
         m_thumbnailLabel->setPixmap(scaled);

@@ -19,6 +19,8 @@ struct VideoExportOptions {
 
     int targetHeight = 1080;    // canvas height; 0 = size of the slides themselves
     int crf = 23;               // x264 constant quality (lower = better/larger)
+    bool screenCapture=false;   // Source-based VFR capture, distinct from packet Smart Copy
+    bool applyReview=false;     // Honor saved cuts, freeze regions and live intervals
     bool smartCopy = false;     // Explicit opt-in; reviewed motion intervals only
     QString motionMapPath;      // Empty = recorded source/slides sidecar
     bool autoMotion=false;       // Independently compare every source frame to retained slides

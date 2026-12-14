@@ -1,4 +1,6 @@
 #include "videoexporter.h"
+#include "screencapture.h"
+#include <QTemporaryFile>
 #include "muxclock.h"
 #include "isobmffclock.h"
 #include "colorconversion.h"
@@ -340,6 +342,7 @@ bool openAudio(const QString& path, AudioInput* in, QString* error)
 struct VideoPacket {
     PacketPtr pkt;
     double time = 0.0; // output seconds
+    int bytes = 0;
 };
 
 } // namespace
@@ -361,9 +364,12 @@ bool VideoExporter::isOpusAvailable()
 
 VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                                               const QString& outputPath,
-                                              const VideoExportOptions& options,
+                                              const VideoExportOptions& requested,
                                               const ProgressFn& progress)
 {
+    auto options=requested;
+    const bool screen=options.screenCapture;
+    ScreenCapture capture;
     if (options.smartCopy)
         return SmartCopyExporter::exportFolder(slidesDir, outputPath, options, progress);
     VideoExportResult result;
@@ -390,13 +396,28 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
 
     // --- what to show, and when ---------------------------------------------
     TimelineData timeline;
-    if (!TimelineMetadata::load(slidesDir, timeline) || timeline.events.isEmpty()) {
+    if (!TimelineMetadata::load(slidesDir, timeline) || (!screen && timeline.events.isEmpty())) {
         return fail(QStringLiteral("No timeline.json in %1 (extract with \"Write timeline\" on)")
                         .arg(dir.dirName()));
     }
-    QList<Segment> segments = buildSegments(timeline, slidesDir);
+    if(screen) {
+        try {
+            capture.analyze(timeline.sourcePath,slidesDir,options.applyReview,options.repeatSeconds,progress);
+        } catch(const std::exception& e) {
+            return capture.stopped ? cancelled() : fail(QString::fromUtf8(e.what()));
+        }
+        // Arbitrary edits can split a compressed audio packet. Use one AAC
+        // encoder over the selected PCM samples, never copy a neighbouring word.
+        if(capture.trimmed && options.audioMode!=VideoExportOptions::AudioMode::None) {
+            options.audioMode=VideoExportOptions::AudioMode::Aac;
+            options.audioChannels=2;
+            options.audioBitrateKbps=160;
+            result.warnings<<"Cuts applied to audio: AAC at the original sample rate (up to 48 kHz).";
+        }
+    }
+    QList<Segment> segments = screen ? QList<Segment>() : buildSegments(timeline, slidesDir);
     QFile issuesFile(dir.filePath("decode-issues.json"));
-    if(issuesFile.exists()){
+    if(!screen && issuesFile.exists()){
         if(!issuesFile.open(QIODevice::ReadOnly))return fail("Cannot read decode-issues.json");
         QJsonParseError err;
         auto obj=QJsonDocument::fromJson(issuesFile.readAll(),&err).object();
@@ -412,7 +433,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         std::stable_sort(segments.begin(),segments.end(),[](const auto& a,const auto& b){return a.start<b.start;});
         result.warnings.append("Source decode gaps are explicitly marked in the video; original time retained.");
     }
-    if (std::none_of(segments.begin(), segments.end(), [](const Segment& seg) { return !seg.file.isEmpty(); })) {
+    if (!screen && std::none_of(segments.begin(), segments.end(), [](const Segment& seg) { return !seg.file.isEmpty(); })) {
         return fail(QStringLiteral("No slide images left in %1").arg(dir.dirName()));
     }
 
@@ -436,7 +457,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
 
     double endTime = timeline.sourceDuration>0.0?timeline.sourceStartTime+timeline.sourceDuration:-1.0;
     if (wantAudio && audio.endSeconds > 0.0) endTime=std::max(endTime,audio.endSeconds);
-    const double lastStart = segments.last().start;
+    const double lastStart = screen ? -1.0 : segments.last().start;
     if (endTime <= lastStart) {
         // Unknown length: hold the last slide for a while
         endTime = lastStart + std::max(10.0, double(options.repeatSeconds));
@@ -445,11 +466,12 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                                    .arg(int(endTime - lastStart));
         }
     }
-    const double outEnd = endTime - origin;
+    const double outEnd = screen ? CapturePlan::length(capture.keep)/1e6 : endTime - origin;
 
     // --- frame schedule (output seconds) ---------------------------------------
     struct ScheduledFrame { double t; int segment; };
     std::vector<ScheduledFrame> schedule;
+    if(screen) for(const auto& frame:capture.frames) schedule.push_back({frame.output/1e6,-1});
     for (int i = 0; i < segments.size(); ++i) {
         double t = i == 0 ? 0.0 : std::max(0.0, segments[i].start - origin);
         const double segEnd = i + 1 < segments.size() ? std::max(0.0, segments[i + 1].start - origin) : outEnd;
@@ -483,14 +505,16 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return fail(QStringLiteral("This build has no H.264 encoder"));
     }
     int width = 0, height = 0;
-    chooseCanvas(dir, segments, options.targetHeight, &width, &height);
+    if(screen){width=capture.size.width();height=capture.size.height();}
+    else chooseCanvas(dir, segments, options.targetHeight, &width, &height);
 
     CodecCtxPtr venc(avcodec_alloc_context3(vcodec));
     venc->width = width;
     venc->height = height;
     venc->pix_fmt = AV_PIX_FMT_YUV420P;
-    venc->time_base = AVRational{1, 1000};
-    venc->framerate = AVRational{1, 1};
+    const int clockRate=screen ? 1000000 : 1000;
+    venc->time_base = AVRational{1, clockRate};
+    venc->framerate = screen ? av_d2q(capture.fps>0 ? capture.fps : 30.0,100000) : AVRational{1, 1};
     venc->max_b_frames = 0;
     auto color=ASEColor::resolve(AVCOL_SPC_BT709,AVCOL_RANGE_MPEG,AVCOL_PRI_BT709,
                                  AVCOL_TRC_BT709,AV_PIX_FMT_YUV420P,height);
@@ -519,8 +543,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         venc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     }
     if (isX264) {
-        av_opt_set(venc->priv_data, "preset", "slow", 0);
-        av_opt_set(venc->priv_data, "tune", "stillimage", 0);
+        av_opt_set(venc->priv_data, "preset", screen ? "veryfast" : "slow", 0);
+        if(!screen) av_opt_set(venc->priv_data, "tune", "stillimage", 0);
         av_opt_set_double(venc->priv_data, "crf", options.crf, 0);
         // Keyframes come from scene cuts (slide changes); repeats are tiny P-frames.
         av_opt_set(venc->priv_data, "x264-params", "keyint=600:min-keyint=1:scenecut=40", 0);
@@ -643,7 +667,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     }
 
     // --- chapters: one per slide shown, titled with its PDF page number --------
-    {
+    if(!screen) {
         const QStringList pages = slideImagesInOrder(slidesDir);
         std::vector<const ScheduledFrame*> starts; // first frame of each segment
         for (const ScheduledFrame& f : schedule) {
@@ -706,16 +730,19 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return fail(QStringLiteral("Cannot write MP4 header: %1").arg(avErr(ret)));
     }
 
-    const double videoWeight = wantAudio ? 0.2 : 1.0;
+    const double videoWeight = screen ? .88 : (wantAudio ? 0.2 : 1.0);
     auto report = [&](double fraction) { return !progress || progress(std::clamp(fraction, 0.0, 0.99)); };
 
-    // --- encode video (kept in memory: a few MB at most) -----------------------
+    // Screen recordings can be hours long. Spool encoded payloads on the
+    // target filesystem, retaining only packet metadata for interleaving.
+    QTemporaryFile spool(stagedPath + ".packets-XXXXXX");
+    if(screen && !spool.open())return fail(spool.errorString());
     std::vector<VideoPacket> videoPackets;
-    std::map<int64_t, int64_t> durationByPts; // ms
+    std::map<int64_t, int64_t> durationByPts; // encoder ticks
     for (size_t i = 0; i < schedule.size(); ++i) {
-        const int64_t pts = std::llround(schedule[i].t * 1000.0);
+        const int64_t pts = std::llround(schedule[i].t * clockRate);
         const double next = i + 1 < schedule.size() ? schedule[i + 1].t : outEnd;
-        durationByPts[pts] = std::max<int64_t>(1, std::llround(next * 1000.0) - pts);
+        durationByPts[pts] = std::max<int64_t>(1, std::llround(next * clockRate) - pts);
     }
 
     auto drainVideo = [&]() -> int {
@@ -731,9 +758,17 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             const auto it = durationByPts.find(pkt->pts);
             pkt->duration = it != durationByPts.end() ? it->second : 1;
             pkt->stream_index = vst->index;
-            const double t = pkt->pts / 1000.0;
+            const double t = pkt->pts / double(clockRate);
             av_packet_rescale_ts(pkt.get(), venc->time_base, vst->time_base);
-            videoPackets.push_back(VideoPacket{std::move(pkt), t});
+            const int bytes=pkt->size;
+            if(screen) {
+                if(spool.write(reinterpret_cast<const char*>(pkt->data),bytes)!=bytes)
+                    return AVERROR(EIO);
+                av_buffer_unref(&pkt->buf);
+                pkt->data=nullptr;
+                pkt->size=0;
+            }
+            videoPackets.push_back(VideoPacket{std::move(pkt), t, bytes});
         }
     };
 
@@ -747,6 +782,27 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         if(!ASEColor::toYuv(sws,color)) return fail(QStringLiteral("Cannot configure source color conversion"));
     }
 
+    if(screen) {
+        try {
+            capture.render(timeline.sourcePath,[&](const cv::Mat& image,size_t index){
+                FramePtr frame(av_frame_alloc());
+                if(!frame)throw std::runtime_error("Cannot allocate screen frame");
+                frame->format=AV_PIX_FMT_YUV420P;
+                frame->width=width;frame->height=height;
+                frame->pts=capture.frames[index].output;
+                ASEColor::tag(frame.get(),color);
+                if(av_frame_get_buffer(frame.get(),0)<0)throw std::runtime_error("Screen frame buffer allocation failed");
+                const uint8_t* src[4]={image.data,nullptr,nullptr,nullptr};
+                const int strides[4]={int(image.step[0]),0,0,0};
+                if(sws_scale(sws,src,strides,0,height,frame->data,frame->linesize)!=height)
+                    throw std::runtime_error("Incomplete screen color conversion");
+                if((ret=avcodec_send_frame(venc.get(),frame.get()))<0 || (ret=drainVideo())<0)
+                    throw std::runtime_error(("Screen encoding failed: "+avErr(ret)).toStdString());
+            },progress);
+        } catch(const std::exception& e) {
+            return capture.stopped ? cancelled() : fail(QString::fromUtf8(e.what()));
+        }
+    } else {
     FramePtr slideFrame;
     int slideFrameSegment = -1;
     for (size_t i = 0; i < schedule.size(); ++i) {
@@ -784,17 +840,26 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             return cancelled();
         }
     }
-    avcodec_send_frame(venc.get(), nullptr);
+    }
+    if((ret=avcodec_send_frame(venc.get(),nullptr))<0)return fail(avErr(ret));
     if ((ret = drainVideo()) < 0) {
         return fail(QStringLiteral("Video encoding failed: %1").arg(avErr(ret)));
     }
     result.frames = int(videoPackets.size());
+    if(screen && (videoPackets.size()!=capture.frames.size() || !spool.flush() || !spool.seek(0)))
+        return fail("Incomplete screen video or insufficient temporary space");
 
     // --- write: audio packets in order, video packets slotted in by time -------
     size_t nextVideo = 0;
     auto writeVideoUpTo = [&](double t) -> int {
         while (nextVideo < videoPackets.size() && videoPackets[nextVideo].time <= t) {
-            const int r = av_interleaved_write_frame(out.ctx, videoPackets[nextVideo].pkt.get());
+            auto& item=videoPackets[nextVideo];
+            if(screen) {
+                const int error=av_grow_packet(item.pkt.get(),item.bytes);
+                if(error<0)return error;
+                if(spool.read(reinterpret_cast<char*>(item.pkt->data),item.bytes)!=item.bytes)return AVERROR(EIO);
+            }
+            const int r = av_interleaved_write_frame(out.ctx, item.pkt.get());
             ++nextVideo;
             if (r < 0) {
                 return r;
@@ -811,7 +876,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         const AVRational inTb = inSt->time_base;
         const int64_t originInTb = av_rescale_q(int64_t(std::llround(origin * AV_TIME_BASE)),
                                                 AVRational{1, AV_TIME_BASE}, inTb);
-        const double span = std::max(1.0, outEnd);
+        const double span = std::max(1.0, capture.trimmed ? capture.duration/1e6 : outEnd);
         PacketPtr pkt(av_packet_alloc());
         FramePtr decoded(av_frame_alloc());
         int64_t nextAudioPts = -1;   // encoder time base (samples)
@@ -868,6 +933,8 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             return 0;
         };
 
+        CapturePlan::AudioCuts cuts(capture.keep,copyAudio?1:aenc->sample_rate);
+        int64_t sourceCursor=0;
         auto convertAndQueue = [&](const AVFrame* src) -> int {
             const int rate = aenc->sample_rate;
             const int64_t ts = src && src->best_effort_timestamp != AV_NOPTS_VALUE ? src->best_effort_timestamp
@@ -876,7 +943,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                 // First samples: place them at their source time
                 const double startSec = std::max(0.0, ((ts != AV_NOPTS_VALUE ? ts : originInTb) - originInTb)
                                                           * av_q2d(inTb));
-                nextAudioPts = std::llround(startSec * rate);
+                nextAudioPts = capture.trimmed ? 0 : std::llround(startSec * rate);
                 queuedEnd = nextAudioPts;
             }
 
@@ -886,7 +953,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             // back would let the voice run ahead of the slides. Fill holes with
             // silence and drop overlaps, beyond a 10 ms tolerance.
             int64_t dropSamples = 0;
-            if (ts != AV_NOPTS_VALUE) {
+            if (!capture.trimmed && ts != AV_NOPTS_VALUE) {
                 const int64_t expected = std::llround((ts - originInTb) * av_q2d(inTb) * rate);
                 const int64_t diff = expected - (queuedEnd + swr_get_delay(swr.get(), rate));
                 const int64_t tolerance = rate / 100;
@@ -902,11 +969,35 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
             std::vector<uint8_t*> planes(size_t(aenc->ch_layout.nb_channels), nullptr);
             int r = av_samples_alloc(planes.data(), nullptr, aenc->ch_layout.nb_channels, maxOut, aenc->sample_fmt, 0);
             if (r < 0) return r;
+            if(capture.trimmed && ts!=AV_NOPTS_VALUE) {
+                const auto expected=std::llround((ts-originInTb)*av_q2d(inTb)*rate)-swr_get_delay(swr.get(),rate);
+                if(std::abs(expected-sourceCursor)>1)sourceCursor=expected;
+            }
             const int got = swr_convert(swr.get(), planes.data(), maxOut,
                                         src ? const_cast<const uint8_t**>(src->extended_data) : nullptr,
                                         src ? src->nb_samples : 0);
             const int skip = int(std::min<int64_t>(dropSamples, std::max(got, 0)));
-            if (got - skip > 0) {
+            if(capture.trimmed && got>0){
+                for(auto slice:cuts.slices(sourceCursor,got)){
+                    if(slice.destination>queuedEnd){
+                        r=queueSilence(slice.destination-queuedEnd);
+                        if(r<0){av_freep(&planes[0]);return r;}
+                    }
+                    const int overlap=int(std::min<int64_t>(slice.count,queuedEnd-slice.destination));
+                    const int n=slice.count-overlap;
+                    if(n<=0)continue;
+                    std::vector<uint8_t*> from(planes);
+                    const int bytes=av_get_bytes_per_sample(aenc->sample_fmt);
+                    if(av_sample_fmt_is_planar(aenc->sample_fmt)){
+                        for(auto& ptr:from)ptr+=size_t(slice.from+overlap)*bytes;
+                    }else from[0]+=size_t(slice.from+overlap)*bytes*aenc->ch_layout.nb_channels;
+                    if(av_audio_fifo_write(fifo.get(),reinterpret_cast<void**>(from.data()),n)!=n){
+                        av_freep(&planes[0]);return AVERROR(EIO);
+                    }
+                    queuedEnd+=n;
+                }
+                sourceCursor+=got;
+            }else if (got - skip > 0) {
                 std::vector<uint8_t*> from(planes);
                 const int bytesPerSample = av_get_bytes_per_sample(aenc->sample_fmt);
                 if (av_sample_fmt_is_planar(aenc->sample_fmt)) {
@@ -1037,10 +1128,24 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     if(preserveMp4Audio&&(verified->streams[ai]->start_time!=audio.fmt->streams[audio.stream]->start_time||verified->streams[ai]->duration!=audio.fmt->streams[audio.stream]->duration))return fail(QStringLiteral("Copied audio stream clock differs"));
     if(copyAudio&&(copiedAudioPackets!=audioCount||originalAudio.result()!=checkedAudio.result()))
         return fail(QStringLiteral("Copied audio packets differ after muxing"));
+    if(screen) {
+        const auto* stream=verified->streams[vi];
+        if(stream->duration==AV_NOPTS_VALUE ||
+           std::abs(stream->duration*av_q2d(stream->time_base)-outEnd)>.002 ||
+           MotionMap::identity(timeline.sourcePath,capture.duration)!=capture.identity)
+            return fail("Source identity or finished screen video duration changed");
+    }
     verified.reset();
     if (!report(0.99)) return cancelled();
     QString publishError;
     if (!target.publish(result.outputPath, publishError)) return fail(publishError);
+    if(screen) {
+        AnalysisRegions regions;
+        const QString reportPath=result.outputPath+".capture.json";
+        if(!QFileInfo::exists(reportPath) && AnalysisRegions::load(slidesDir,regions) &&
+           capture.saveAnalysis(reportPath,regions)) result.motionMapPath=reportPath;
+        else result.warnings<<"Capture summary not saved. Verified MP4 is available.";
+    }
     result.ok = true;
     result.durationSeconds = outEnd;
     if (progress) progress(1.0); // publication is committed; late cancellation must not delete it

@@ -1,4 +1,7 @@
 #include "processingthread.h"
+#ifndef AUTOSLIDES_ELECTRON_HELPER
+#include "videoexporter.h"
+#endif
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -286,10 +289,10 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
         if ((regions.active() || previousRegions) && !regions.save(outputDir)) {
             throw std::runtime_error("Failed to save analysis region metadata");
         }
-        if (m_config.writeTimeline) {
+        if (m_config.writeTimeline || video->captureMode!=CaptureMode::SlidesOnly) {
             // Lets Slides Export find the audio for a video export later
             if (!TimelineMetadata::setSource(outputDir, QFileInfo(video->filePath).absoluteFilePath(),
-                                             videoInfo.duration, videoInfo.startTime) && kRequireOutput) {
+                                             videoInfo.duration, videoInfo.startTime) && (kRequireOutput || video->captureMode!=CaptureMode::SlidesOnly)) {
                 throw std::runtime_error("Failed to write timeline source: " + outputDir.toStdString());
             }
         }
@@ -329,6 +332,35 @@ bool ProcessingThread::processVideoWithChunks(VideoQueueItem* video, int videoIn
             }
         }
 
+#ifndef AUTOSLIDES_ELECTRON_HELPER
+        if(video->captureMode!=CaptureMode::SlidesOnly){
+            VideoExportOptions opts;
+            opts.screenCapture=true;
+            opts.applyReview=video->captureMode==CaptureMode::Reviewed;
+            opts.targetHeight=0;
+            opts.crf=video->captureCrf;
+            opts.repeatSeconds=video->captureRepeat;
+            opts.audioSourcePath=video->filePath;
+            opts.audioMode=VideoExportOptions::AudioMode::Copy;
+            emit videoInfoLogged(videoIndex,opts.applyReview ? "Applying saved video edits..." :
+                "Auto Motion Capture: checking every source frame...");
+            int last=-1;
+            const auto result=VideoExporter::exportFolder(outputDir,
+                output.filePath(videoFileInfo.completeBaseName()+".screen.mp4"),opts,[&](double progress){
+                    const int pct=int(progress*100);
+                    if(pct!=last){
+                        last=pct;
+                        emit frameExtractionProgress(videoIndex,double(pct));
+                        if(pct%10==0)emit videoInfoLogged(videoIndex,QString("Screen MP4: %1%").arg(pct));
+                    }
+                    return !m_shouldStop && !m_shouldPause;
+                });
+            if(!result.ok)throw std::runtime_error(("Screen MP4: "+result.error+"; slides: "+outputDir).toStdString());
+            for(const auto& warning:result.warnings)emit videoInfoLogged(videoIndex,warning);
+            emit videoInfoLogged(videoIndex,QString("Screen MP4 saved: %1 (%2 frames, %3 s, audio: %4)")
+                .arg(result.outputPath).arg(result.frames).arg(result.durationSeconds,0,'f',3).arg(result.audioInfo));
+        }
+#endif
         // Step 4: Final statistics and completion
         int slidesSaved = static_cast<int>(m_processingState.savedSlideIndices.size());
         double totalTime = totalTimer.elapsed() / 1000.0;

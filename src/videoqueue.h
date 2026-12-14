@@ -18,7 +18,11 @@ enum class ProcessingStatus {
 
 inline bool isCompletedStatus(ProcessingStatus status) { return status==ProcessingStatus::Completed||status==ProcessingStatus::CompletedWithWarnings; }
 
+enum class CaptureMode { SlidesOnly, Auto, Reviewed };
 struct VideoQueueItem {
+    CaptureMode captureMode=CaptureMode::SlidesOnly; // CLI and helper retain extraction-only behavior
+    int captureCrf=20;
+    int captureRepeat=120;
     QString filePath;
     QString fileName;
     ProcessingStatus status;
