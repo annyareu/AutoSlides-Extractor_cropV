@@ -109,10 +109,10 @@ private:
         // A cursor moving over a plain background leaves two compact,
         // opposite luminance footprints. A newly appearing glyph, highlight,
         // menu, or click ring is not a translation. On doubt keep the frame.
-        const auto small = std::min(brighter.xs.size(), darker.xs.size());
-        const auto large = std::max(brighter.xs.size(), darker.xs.size());
+        const auto smallerFootprint = std::min(brighter.xs.size(), darker.xs.size());
+        const auto largerFootprint = std::max(brighter.xs.size(), darker.xs.size());
         const bool pointer = brighter.compact(side) && darker.compact(side)
-            && area < side * side && contrast >= 4 && large <= 4 * small
+            && area < side * side && contrast >= 4 && largerFootprint <= 4 * smallerFootprint
             && (std::abs(brighter.cx - darker.cx) >= 2 ||
                 std::abs(brighter.cy - darker.cy) >= 2);
         substantial = area >= 180 || detail >= 64 || fill >= 100;
