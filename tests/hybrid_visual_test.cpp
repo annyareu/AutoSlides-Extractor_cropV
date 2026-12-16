@@ -1,5 +1,6 @@
 #include "screenanalysis.h"
 #include <iostream>
+#include <opencv2/imgcodecs.hpp>
 
 static void check(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
 static cv::Mat speaker(){
@@ -17,12 +18,20 @@ static cv::Mat slide(int shift,int bg,bool changed=false){
     cv::putText(a,"Screen capture",{45+shift,305},cv::FONT_HERSHEY_SIMPLEX,1.3,{245,245,245},2,cv::LINE_8);
     return a;
 }
-int main(){
+int main(int argc,char** argv){
+    if(argc==3){
+        const auto a=ASEScreen::TextPattern::from(cv::imread(argv[1])),b=ASEScreen::TextPattern::from(cv::imread(argv[2]));
+        std::cout<<a.valid()<<" "<<b.valid()<<" "<<a.same(b)<<" letters "<<a.letters()<<","<<b.letters()<<" lines "<<a.lines()<<","<<b.lines()<<"\n";
+        return 0;
+    }
     using namespace ASEScreen;
     try{
         const auto first=TextPattern::from(slide(0,20));
         const auto shifted=TextPattern::from(slide(32,45));
         const auto altered=TextPattern::from(slide(32,45,true));
+        std::cout<<"text components "<<first.letters()<<","<<shifted.letters()<<","<<altered.letters()
+                 <<" coverage "<<first.coverage()<<","<<shifted.coverage()<<","<<altered.coverage()
+                 <<" lines "<<first.lines()<<","<<shifted.lines()<<","<<altered.lines()<<"\n";
         check(first.valid()&&shifted.valid()&&altered.valid(),"text patterns not detected");
         check(first.same(shifted),"unchanged moved text over changed background");
         check(!first.same(altered),"changed numeral was suppressed");
@@ -31,12 +40,12 @@ int main(){
         cv::Mat initial(540,960,CV_8UC3,cv::Scalar(10,10,10));
         p.copyTo(initial(cv::Rect(640,0,320,540)));
         locator.remember(initial,{640,0,320,540});
-        cv::Mat small;cv::resize(p,small,{104,156});
+        cv::Mat inset;cv::resize(p,inset,{104,156});
         // All four corners and a window away from the screen edges.
         for(auto point:{cv::Point(0,0),cv::Point(856,0),cv::Point(0,384),cv::Point(856,384),cv::Point(380,190)}){
             cv::Mat desktop(540,960,CV_8UC3,cv::Scalar(18,18,18));
             cv::rectangle(desktop,{140,20,650,95},{70,80,90},-1);
-            const cv::Rect expected(point,small.size());small.copyTo(desktop(expected));
+            const cv::Rect expected(point,inset.size());inset.copyTo(desktop(expected));
             locator.clearPosition();
             cv::Rect found;
             for(int i=0;i<5&&!found.area();++i)found=locator.locate(desktop,i*500000);

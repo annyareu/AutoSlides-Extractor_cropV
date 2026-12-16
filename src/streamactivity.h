@@ -13,6 +13,7 @@ class StreamActivity {
     Time start_=-1,last_=0,lastFrame_=0,duration_,minimum_;
     int tolerance_;
     int count_=0;
+    bool rawDense_=false;
     void close() {
         if(start_>=0 && last_-start_>=minimum_ && count_ >= 7)
             ranges_.push_back({start_,std::min(duration_,last_+120000)});
@@ -41,7 +42,8 @@ public:
             if(cellChange*5>=cellCount)++activeCells;
         }
         // A cursor or small caret cannot satisfy either spatial requirement.
-        bool dense=!ignoreDense && valid && changed*100>=nx*ny*6 && activeCells*100>=((nx+7)/8)*((ny+7)/8)*14;
+        rawDense_=valid && changed*100>=nx*ny*6 && activeCells*100>=((nx+7)/8)*((ny+7)/8)*14;
+        const bool dense=!ignoreDense && rawDense_;
         if(start_>=0 && t-last_>180000)close();
         if(dense){
             if(start_<0)start_=lastFrame_;
@@ -49,6 +51,7 @@ public:
         }
         lastFrame_=t;
     }
+    bool denseNow()const{return rawDense_;}
     std::vector<MotionPlan::Range> finish() {close();return MotionPlan::normalize(ranges_,duration_);}
 };
 }

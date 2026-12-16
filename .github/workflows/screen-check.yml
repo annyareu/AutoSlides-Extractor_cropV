@@ -22,7 +22,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DAUTOSLIDES_REGION_TESTS=ON -DCOMPILER_SUPPORTS_AVX512=OFF
           cmake --build build --parallel 3
-          strip --strip-debug build/AutoSlidesExtractor build/AutoSlidesScreenExportTests
+          strip --strip-debug build/AutoSlidesExtractor build/AutoSlidesScreenExportTests build/AutoSlidesHybridVisualTests
       - name: Exercise capture and GUI
         run: ctest --test-dir build --output-on-failure
       - name: Check optimized AVC packet handling
@@ -38,6 +38,7 @@ jobs:
           path: |
             build/AutoSlidesExtractor
             build/AutoSlidesScreenExportTests
+            build/AutoSlidesHybridVisualTests
             build/gui-check/*.png
           retention-days: 3
           if-no-files-found: warn

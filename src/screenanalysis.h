@@ -146,9 +146,13 @@ public:
         }
         // Only compare text on the slide layout, on actual change candidates.
         // Never let an unchanged title/subtitle suppress a playing video.
+        const bool presentation=widePane&&!desktop&&!baseline_.empty()&&!manualMask;
+        const bool baselineSuspicious=inside(baseBursts_,t);
         TextPattern pattern;
         bool patternChecked=false,textChange=false;
-        if(!desktop && mapped.active() && !manualMask && (quickEvent||baseDue||boundary)){
+        const bool textCandidate=baseDue||boundary||
+            (cheapDue && (stream.denseNow()|| (quickEvent&&(!presentation||baselineSuspicious))));
+        if(!desktop && mapped.active() && !manualMask && textCandidate){
             pattern=TextPattern::from(view);patternChecked=true;
             stableText=previousText.same(pattern);
             // Compare against the last *retained* text. Updating the anchor
@@ -159,9 +163,14 @@ public:
                 baseDue=false;quickEvent=false;
             }
         }else if(desktop||manualMask)stableText=false;
-        if(quickEvent&&t>0)gate.event(t);
+        // While the original split presentation is intact, its established
+        // slide detector controls the quiet sections. Fine pixel changes
+        // alone must not overrule it (e.g. moving decorative backgrounds).
+        if(quickEvent&&t>0&&(!presentation||baselineSuspicious))gate.event(t);
+        if(presentation&&!baselineSuspicious)quickEvent=false;
         const bool inspect=baseline_.empty()||desktop||manualMask||
-            gate.active(t)||inside(baseBursts_,t);
+            (!presentation&&gate.active(t))||baselineSuspicious;
+        if(presentation&&!baselineSuspicious)textChange=false;
         bool changed=false;
         if(inspect){
             if(!detail) {

@@ -100,15 +100,15 @@ public:
         }
         if(t<nextSearch_)return {};
         nextSearch_=t+450000;
-        cv::Mat small;const double factor=192./image.cols;
-        cv::resize(image,small,cv::Size(192,std::max(1,int(std::round(image.rows*factor)))),0,0,cv::INTER_AREA);
+        cv::Mat overview;const double factor=192./image.cols;
+        cv::resize(image,overview,cv::Size(192,std::max(1,int(std::round(image.rows*factor)))),0,0,cv::INTER_AREA);
         double best=.70;cv::Rect found;
         for(int w=10;w<=46;w+=3)for(double ratio:{.7,1.,1.4}){
             const int h=std::max(8,int(std::round(w*double(reference_.rows)/reference_.cols*ratio)));
-            if(h>=small.rows||w*h>small.total()/8)continue;
+            if(h>=overview.rows||w*h>overview.total()/8)continue;
             cv::Mat templ,correlation;
             cv::resize(latest_.empty()?reference_:latest_,templ,cv::Size(w,h),0,0,cv::INTER_AREA);
-            cv::matchTemplate(small,templ,correlation,cv::TM_CCOEFF_NORMED);
+            cv::matchTemplate(overview,templ,correlation,cv::TM_CCOEFF_NORMED);
             double high=0;cv::Point loc;
             cv::minMaxLoc(correlation,nullptr,&high,nullptr,&loc);
             if(high<best-.04)continue;

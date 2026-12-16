@@ -4,44 +4,37 @@
 #include <cmath>
 #include <vector>
 
-// A conservative comparison of text-shaped foreground strokes. This is
-// independent of language and requires neither OCR nor a learned model.
-// Only predominantly text slides qualify; uncertain content is kept.
+// Compare foreground text shapes independent of language and position.
+// Suppression requires a strong match of all qualifying lines. If the
+// image is not predominantly text, keep the existing slide decision.
 namespace ASEScreen {
 class TextPattern {
-    struct Line { double aspect; cv::Mat shape; };
+    struct Line { double aspect; cv::Mat shape; int polarity; };
     std::vector<Line> lines_;
     bool valid_=false;
-public:
-    bool valid()const{return valid_;}
-    static TextPattern from(const cv::Mat& image){
+    int letters_=0,coverage_=0;
+
+    static TextPattern fromMask(const cv::Mat& strokes,int polarity){
         TextPattern p;
-        if(image.cols<160||image.rows<90)return p;
-        cv::Mat gray,bright,dark,strokes,glyphs=cv::Mat::zeros(image.size(),CV_8U);
-        cv::cvtColor(image,gray,cv::COLOR_BGR2GRAY);
-        const auto kernel=cv::getStructuringElement(cv::MORPH_RECT,cv::Size(7,7));
-        cv::morphologyEx(gray,bright,cv::MORPH_TOPHAT,kernel);
-        cv::morphologyEx(gray,dark,cv::MORPH_BLACKHAT,kernel);
-        cv::max(bright,dark,strokes);cv::threshold(strokes,strokes,46,255,cv::THRESH_BINARY);
-        cv::Mat labels,stats,centers;
+        cv::Mat glyphs=cv::Mat::zeros(strokes.size(),CV_8U),labels,stats,centers;
         const int n=cv::connectedComponentsWithStats(strokes,labels,stats,centers,8,CV_32S);
         std::vector<bool> accepted(n,false);
-        int letters=0;
         for(int i=1;i<n;++i){
             const auto* v=stats.ptr<int>(i);
             int w=v[cv::CC_STAT_WIDTH],h=v[cv::CC_STAT_HEIGHT],a=v[cv::CC_STAT_AREA];
-            if(h>=4 && h<=std::max(16,image.rows/9) && w>=2 &&
-               w<=3*h && a>=5 && a<=image.rows*image.cols/1000){
-                accepted[i]=true;++letters;
+            if(h>=4 && h<=std::max(16,strokes.rows/9) && w>=2 &&
+               w<=3*h && a>=5 && a<=strokes.rows*strokes.cols/1000){
+                accepted[i]=true;++p.letters_;
             }
         }
-        if(letters<12)return p;
+        if(p.letters_<12)return p;
         for(int y=0;y<labels.rows;++y){
             const auto* in=labels.ptr<int>(y);auto* out=glyphs.ptr<unsigned char>(y);
             for(int x=0;x<labels.cols;++x)if(accepted[in[x]])out[x]=255;
         }
         const int total=cv::countNonZero(strokes),glyphCount=cv::countNonZero(glyphs);
-        if(!total || glyphCount<image.total()/1000 || glyphCount*100<total*65)return p;
+        p.coverage_=total?glyphCount*100/total:0;
+        if(!total || glyphCount<strokes.total()/1200 || p.coverage_<60)return p;
         cv::Mat groups;
         cv::dilate(glyphs,groups,cv::getStructuringElement(cv::MORPH_RECT,cv::Size(17,3)));
         std::vector<std::vector<cv::Point>> contours;
@@ -49,7 +42,7 @@ public:
         int grouped=0;
         for(const auto& contour:contours){
             cv::Rect r=cv::boundingRect(contour);
-            if(r.width<28||r.height<5||r.height>image.rows/7)continue;
+            if(r.width<28||r.height<5||r.height>strokes.rows/7)continue;
             const auto region=glyphs(r);
             std::vector<cv::Point> points;cv::findNonZero(region,points);
             if(points.size()<32)continue;
@@ -59,10 +52,36 @@ public:
             cv::resize(region(box),line,cv::Size(128,24),0,0,cv::INTER_AREA);
             cv::threshold(line,line,96,255,cv::THRESH_BINARY);
             grouped+=int(points.size());
-            p.lines_.push_back({double(box.width)/box.height,line});
+            p.lines_.push_back({double(box.width)/box.height,line,polarity});
         }
         p.valid_=p.lines_.size()>=2 && p.lines_.size()<=100 && grouped*100>=glyphCount*60;
         return p;
+    }
+public:
+    bool valid()const{return valid_;}
+    int letters()const{return letters_;}
+    int coverage()const{return coverage_;}
+    int lines()const{return int(lines_.size());}
+    static TextPattern from(const cv::Mat& image){
+        if(image.cols<160||image.rows<90)return {};
+        cv::Mat gray,bright,dark;
+        cv::cvtColor(image,gray,cv::COLOR_BGR2GRAY);
+        const auto kernel=cv::getStructuringElement(cv::MORPH_RECT,cv::Size(7,7));
+        cv::morphologyEx(gray,bright,cv::MORPH_TOPHAT,kernel);
+        cv::morphologyEx(gray,dark,cv::MORPH_BLACKHAT,kernel);
+        cv::threshold(bright,bright,46,255,cv::THRESH_BINARY);
+        cv::threshold(dark,dark,46,255,cv::THRESH_BINARY);
+        // Keep polarities separate. Combining shadows and bright strokes
+        // before segmentation joins neighbouring letters into large blobs.
+        auto a=fromMask(bright,1),b=fromMask(dark,-1);
+        if(a.valid_&&b.valid_){
+            a.lines_.insert(a.lines_.end(),b.lines_.begin(),b.lines_.end());
+            a.letters_+=b.letters_;
+            return a;
+        }
+        if(a.valid_)return a;
+        if(b.valid_)return b;
+        return a.letters_>=b.letters_?a:b;
     }
     bool same(const TextPattern& other)const{
         if(!valid_||!other.valid_||lines_.size()!=other.lines_.size())return false;
@@ -72,9 +91,7 @@ public:
             for(size_t j=0;j<other.lines_.size();++j){
                 if(used[j])continue;
                 const auto& b=other.lines_[j];
-                if(std::abs(a.aspect/b.aspect-1.)>.12)continue;
-                // A tiny changed word may matter even if a long line still
-                // has almost the same total area. Inspect local parts too.
+                if(a.polarity!=b.polarity||std::abs(a.aspect/b.aspect-1.)>.12)continue;
                 cv::Mat inter,uni;
                 cv::bitwise_and(a.shape,b.shape,inter);cv::bitwise_or(a.shape,b.shape,uni);
                 const int all=cv::countNonZero(uni);
