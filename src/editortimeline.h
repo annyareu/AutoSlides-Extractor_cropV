@@ -266,6 +266,9 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override
     {
         if (!(event->buttons() & Qt::LeftButton)) return;
+        // Automatic detection results are an informational overlay. A drag
+        // must never silently switch the video to a manual motion map.
+        if (!points && !showMarks_) return;
         const int px = qRound(event->position().x());
         if (!dragging_ && std::abs(px - pressedX_) < 4) return;
         const Time target = time(px);

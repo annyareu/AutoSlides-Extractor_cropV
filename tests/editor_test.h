@@ -23,7 +23,7 @@ static bool checkVideoEditor(const QString& captureDir)
     CHECK(root.isValid());
     const QString source=root.filePath("demo.mp4");
     const QString report=root.filePath("demo.screen.mp4.capture.json");
-    SyntheticScreen::makeSource(source);
+    SyntheticScreen::makeSource(source,true);
     CHECK(TimelineMetadata::setSource(root.path(),source,4.,0.));
     VideoExportOptions opt;
     opt.screenCapture=true;
@@ -65,6 +65,10 @@ static bool checkVideoEditor(const QString& captureDir)
                 QApplication::sendEvent(track,&event);
             }
         };
+        // The automatic track is display-only until the user explicitly
+        // selects manual motion; accidental drags must not alter export.
+        drag(motion,.15,.25);
+        CHECK(motionMode->currentIndex()==0);
         auto click=[&](double at){drag(cut,at,at);};
         auto key=[&](int code, Qt::KeyboardModifiers modifiers=Qt::NoModifier) {
             // Activate the registered shortcut by sending a real Qt key event.
@@ -97,12 +101,12 @@ static bool checkVideoEditor(const QString& captureDir)
         click(.1);
         key(Qt::Key_Space);
         QElapsedTimer elapsed;elapsed.start();
-        while(elapsed.elapsed()<2500 && !(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2)) {
+        while(elapsed.elapsed()<2500 && !(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2 && media->hasAudio())) {
             QEventLoop wait; QTimer::singleShot(50,&wait,&QEventLoop::quit); wait.exec();
             if(media->error()!=QMediaPlayer::NoError)break;
         }
         if(media->error()!=QMediaPlayer::NoError)std::fprintf(stderr,"Media error: %s\n",media->errorString().toUtf8().constData());
-        CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2);
+        CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2 && media->hasAudio());
         key(Qt::Key_Space);
         CHECK(media->playbackState()!=QMediaPlayer::PlayingState);
         CHECK(dialog->grab().save(QDir(captureDir).filePath("editor.png")));
