@@ -52,6 +52,15 @@ public:
         lastFrame_=t;
     }
     bool denseNow()const{return rawDense_;}
-    std::vector<MotionPlan::Range> finish() {close();return MotionPlan::normalize(ranges_,duration_);}
+    std::vector<MotionPlan::Range> finish() {
+        close();
+        auto ranges=MotionPlan::normalize(ranges_,duration_);
+        std::vector<MotionPlan::Range> merged;
+        for(auto r:ranges){
+            if(!merged.empty()&&r.start-merged.back().end<=800000)merged.back().end=r.end;
+            else merged.push_back(r);
+        }
+        return merged;
+    }
 };
 }

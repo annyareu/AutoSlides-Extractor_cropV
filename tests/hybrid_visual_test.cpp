@@ -2,7 +2,8 @@
 #include <iostream>
 #include <opencv2/imgcodecs.hpp>
 
-static void check(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
+static bool passed=true;
+static void check(bool ok,const char* text){if(!ok){std::cerr<<text<<"\n";passed=false;}}
 static cv::Mat speaker(){
     cv::Mat p(540,320,CV_8UC3,cv::Scalar(180,198,215));
     cv::circle(p,{70,80},65,{100,100,100},5);
@@ -76,7 +77,7 @@ int main(int argc,char** argv){
         // Same text with a different smooth background may be eliminated.
         check(count>=2&&count<=4,"quiet slides expanded into motion");
         check(analysis.finish().empty(),"excluded presenter triggered continuous video");
-        std::cout<<"Hybrid text, quiet slides and camera relocation PASS\n";
-        return 0;
+        if(passed)std::cout<<"Hybrid text, quiet slides and camera relocation PASS\n";
+        return passed?0:1;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

@@ -39,22 +39,26 @@ class TextPattern {
         cv::dilate(glyphs,groups,cv::getStructuringElement(cv::MORPH_RECT,cv::Size(17,3)));
         std::vector<std::vector<cv::Point>> contours;
         cv::findContours(groups,contours,cv::RETR_EXTERNAL,cv::CHAIN_APPROX_SIMPLE);
-        int grouped=0;
+        int grouped=0,elongated=0;
         for(const auto& contour:contours){
             cv::Rect r=cv::boundingRect(contour);
-            if(r.width<28||r.height<5||r.height>strokes.rows/7)continue;
+            if(r.width<2||r.height<5||r.height>strokes.rows/7)continue;
             const auto region=glyphs(r);
             std::vector<cv::Point> points;cv::findNonZero(region,points);
-            if(points.size()<32)continue;
+            if(points.size()<5)continue;
             const auto box=cv::boundingRect(points);
-            if(box.width<24 || box.width<2*box.height)continue;
+            if(box.width<2||box.height<4)continue;
+            if(box.width>=24&&box.width>=2*box.height)++elongated;
+            const double aspect=double(box.width)/box.height;
             cv::Mat line;
-            cv::resize(region(box),line,cv::Size(128,24),0,0,cv::INTER_AREA);
+            // Keep the natural aspect ratio and sufficient resolution for
+            // a single digit or short word. Do not discard numeric labels.
+            cv::resize(region(box),line,cv::Size(std::clamp(int(std::round(aspect*32)),4,1024),32),0,0,cv::INTER_AREA);
             cv::threshold(line,line,96,255,cv::THRESH_BINARY);
             grouped+=int(points.size());
-            p.lines_.push_back({double(box.width)/box.height,line,polarity});
+            p.lines_.push_back({aspect,line,polarity});
         }
-        p.valid_=p.lines_.size()>=2 && p.lines_.size()<=100 && grouped*100>=glyphCount*60;
+        p.valid_=elongated>=2 && p.lines_.size()<=200 && grouped*100>=glyphCount*95;
         return p;
     }
 public:
@@ -91,21 +95,22 @@ public:
             for(size_t j=0;j<other.lines_.size();++j){
                 if(used[j])continue;
                 const auto& b=other.lines_[j];
-                if(a.polarity!=b.polarity||std::abs(a.aspect/b.aspect-1.)>.12)continue;
-                cv::Mat inter,uni;
-                cv::bitwise_and(a.shape,b.shape,inter);cv::bitwise_or(a.shape,b.shape,uni);
+                if(a.polarity!=b.polarity||std::abs(a.aspect/b.aspect-1.)>.04)continue;
+                cv::Mat inter,uni,aligned=b.shape;
+                if(aligned.size()!=a.shape.size())cv::resize(b.shape,aligned,a.shape.size(),0,0,cv::INTER_NEAREST);
+                cv::bitwise_and(a.shape,aligned,inter);cv::bitwise_or(a.shape,aligned,uni);
                 const int all=cv::countNonZero(uni);
                 double similarity=all?double(cv::countNonZero(inter))/all:0;
-                for(int x=0;x<128;x+=8){
-                    const cv::Rect part(x,0,8,24);
+                for(int x=0;x<uni.cols;x+=8){
+                    const cv::Rect part(x,0,std::min(8,uni.cols-x),uni.rows);
                     const int u=cv::countNonZero(uni(part));
-                    if(u>=12&&cv::countNonZero(inter(part))*100<u*80){
+                    if(u>=8&&cv::countNonZero(inter(part))*100<u*95){
                         similarity=0;break;
                     }
                 }
                 if(similarity>best){best=similarity;index=j;}
             }
-            if(best<.94)return false;
+            if(best<.985)return false;
             used[index]=true;
         }
         return true;
