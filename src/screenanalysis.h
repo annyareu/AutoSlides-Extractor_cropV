@@ -26,7 +26,7 @@ class Analysis {
     cv::Rect seedPane,tracked;
     cv::Mat roiMask;
     Time nextQuick_=0,nextEvent_=0,nextRemember_=0,missingSince_=-1;
-    BurstGate gate;
+    BurstGate gate,presentationGate;
     Detector quick;
     std::unique_ptr<Detector> detail;
     StreamActivity stream;
@@ -54,7 +54,9 @@ public:
              std::vector<Time> baseline={})
         :review(edits),regions(areas),duration_(duration),delta_(delta),
          baseline_(std::move(baseline)),baseBursts_(baselineBursts(baseline_,duration)),
-         active(edits.freezes.size(),false),gate(duration),quick(duration,minimum,delta),
+         active(edits.freezes.size(),false),gate(duration),
+         presentationGate(duration,1600000,900000,5,1000000,450000),
+         quick(duration,minimum,delta),
          stream(duration,minimum,delta){geometry.referenceSize=size;}
     bool observe(const cv::Mat& image,qint64 t){
         if(!initialized){
@@ -167,11 +169,14 @@ public:
         // While the original split presentation is intact, its established
         // slide detector controls the quiet sections. Fine pixel changes
         // alone must not overrule it (e.g. moving decorative backgrounds).
-        if(quickEvent&&t>0&&(!presentation||baselineSuspicious))gate.event(t);
+        if(quickEvent&&t>0){
+            if(presentation){if(baselineSuspicious)presentationGate.event(t);}
+            else gate.event(t);
+        }
         if(presentation&&!baselineSuspicious)quickEvent=false;
         const bool inspect=baseline_.empty()||screenShare||manualMask||
-            (!presentation&&gate.active(t))||baselineSuspicious;
-        if(presentation&&!baselineSuspicious)textChange=false;
+            (presentation?presentationGate.active(t):gate.active(t));
+        if(presentation&&!presentationGate.active(t))textChange=false;
         bool changed=false;
         if(inspect){
             if(!detail) {
@@ -192,6 +197,6 @@ public:
         return kept;
     }
     std::vector<MotionPlan::Range> finish(){return stream.finish();}
-    bool refineAt(Time t)const{return inside(gate.ranges(),t)||inside(baseBursts_,t);}
+    bool refineAt(Time t)const{return inside(gate.ranges(),t)||inside(presentationGate.ranges(),t);}
 };
 }

@@ -48,9 +48,10 @@ class PresenterWindow {
     static cv::Rect refine(const cv::Mat& image,cv::Rect r){
         auto best=[&](bool v,int pos,int low,int high){
             const int limit=v?image.cols:image.rows;
-            if(pos<4)return 0;if(pos>limit-4)return limit;
+            if(pos<8)return 0;
+            if(pos>limit-8)return limit;
             int result=pos;double score=edge(image,v,pos,low,high);
-            for(int i=std::max(1,pos-7);i<=std::min(limit-1,pos+7);++i){
+            for(int i=std::max(1,pos-12);i<=std::min(limit-1,pos+12);++i){
                 const double value=edge(image,v,i,low,high);
                 if(value>score){score=value;result=i;}
             }
@@ -103,22 +104,26 @@ public:
         cv::Mat overview;const double factor=192./image.cols;
         cv::resize(image,overview,cv::Size(192,std::max(1,int(std::round(image.rows*factor)))),0,0,cv::INTER_AREA);
         double best=.70;cv::Rect found;
-        for(int w=10;w<=46;w+=3)for(double ratio:{.7,1.,1.4}){
+        for(int w=10;w<=46;w+=2)for(double ratio:{.7,1.,1.4}){
             const int h=std::max(8,int(std::round(w*double(reference_.rows)/reference_.cols*ratio)));
-            if(h>=overview.rows||w*h>overview.total()/8)continue;
+            if(h>=overview.rows||size_t(w)*h>overview.total()/8)continue;
             cv::Mat templ,correlation;
             cv::resize(latest_.empty()?reference_:latest_,templ,cv::Size(w,h),0,0,cv::INTER_AREA);
             cv::matchTemplate(overview,templ,correlation,cv::TM_CCOEFF_NORMED);
             double high=0;cv::Point loc;
             cv::minMaxLoc(correlation,nullptr,&high,nullptr,&loc);
-            if(high<best-.04)continue;
-            cv::Rect r(int(loc.x/factor),int(loc.y/factor),
-                int(std::round(w/factor)),int(std::round(h/factor)));
-            r&=cv::Rect(0,0,image.cols,image.rows);
-            r=refine(image,r);
-            if(!bounded(image,r))continue;
-            const double score=match(image,r);
-            if(score>best){best=score;found=r;}
+            const int xmax=correlation.cols-1,ymax=correlation.rows-1;
+            for(const auto pt:{loc,cv::Point(0,0),cv::Point(xmax,0),cv::Point(0,ymax),cv::Point(xmax,ymax)}){
+                if(correlation.at<float>(pt)<best-.12)continue;
+                const int rw=int(std::round(w/factor)),rh=int(std::round(h/factor));
+                cv::Rect r(pt.x==xmax?image.cols-rw:int(pt.x/factor),
+                           pt.y==ymax?image.rows-rh:int(pt.y/factor),rw,rh);
+                r&=cv::Rect(0,0,image.cols,image.rows);
+                r=refine(image,r);
+                if(!bounded(image,r))continue;
+                const double score=match(image,r);
+                if(score>best){best=score;found=r;}
+            }
         }
         if(found.area()){last_=found;nextUpdate_=t+1000000;}
         return last_;
