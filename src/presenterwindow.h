@@ -10,7 +10,7 @@ class PresenterWindow {
     cv::Mat reference_,latest_;
     cv::Rect last_;
     PanelTracker corner_;
-    MotionPlan::Time nextSearch_=0,nextUpdate_=0;
+    MotionPlan::Time nextSearch_=0,nextUpdate_=0,nextCorner_=0;
     static cv::Mat signature(const cv::Mat& image,cv::Rect r){
         r&=cv::Rect(0,0,image.cols,image.rows);
         cv::Mat out;
@@ -85,20 +85,36 @@ public:
     bool resembles(const cv::Mat& image,cv::Rect r,double threshold=.55)const{
         return known()&&match(image,r)>=threshold;
     }
-    void clearPosition(){last_={};nextSearch_=0;}
+    void clearPosition(){last_={};nextSearch_=0;nextCorner_=0;}
     void initialPosition(cv::Rect r){last_=r;}
     cv::Rect locate(const cv::Mat& image,MotionPlan::Time t){
         if(!known())return {};
-        if(last_.area()&&match(image,last_)>=.55&&bounded(image,last_)){
+        const bool currentValid=last_.area()&&match(image,last_)>=.55&&bounded(image,last_);
+        // The global template search can match only the inner part of a
+        // real camera. In a corner, prefer its independently verified
+        // outer boundary, including after a provisional template match.
+        // Revisiting it periodically prevents a narrow mask from sticking
+        // forever and treating the moving edge of the camera as content.
+        if(t>=nextCorner_||!currentValid){
+            nextCorner_=t+200000;
+            const auto p=corner_.observe(image.data,image.step[0],image.cols,image.rows,t);
+            if(p.width){
+                cv::Rect r(p.x,p.y,p.width,p.height);
+                const double overlap=double((r&last_).area())/std::max(1,(r|last_).area());
+                const bool compatible=!currentValid||
+                    (overlap>=.55&&r.area()*100>=last_.area()*95);
+                if(compatible&&match(image,r)>=.55&&bounded(image,r)){
+                    last_=r;
+                    if(t>=nextUpdate_){latest_=signature(image,last_);nextUpdate_=t+1000000;}
+                    return last_;
+                }
+            }
+        }
+        if(currentValid){
             if(t>=nextUpdate_){latest_=signature(image,last_);nextUpdate_=t+1000000;}
             return last_;
         }
         last_={};
-        const auto p=corner_.observe(image.data,image.step[0],image.cols,image.rows,t);
-        if(p.width){
-            cv::Rect r(p.x,p.y,p.width,p.height);
-            if(match(image,r)>=.55){last_=r;return last_;}
-        }
         if(t<nextSearch_)return {};
         nextSearch_=t+450000;
         cv::Mat overview;const double factor=192./image.cols;

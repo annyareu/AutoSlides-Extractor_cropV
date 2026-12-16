@@ -48,11 +48,22 @@ int main(int argc,char** argv){
             cv::rectangle(desktop,{140,20,650,95},{70,80,90},-1);
             const cv::Rect expected(point,inset.size());inset.copyTo(desktop(expected));
             locator.clearPosition();
+            locator.remember(initial,{640,0,320,540});
             cv::Rect found;
             for(int i=0;i<5&&!found.area();++i)found=locator.locate(desktop,i*500000);
             const double iou=double((found&expected).area())/std::max(1,(found|expected).area());
             std::cout<<"speaker inset overlap "<<iou<<" at "<<point.x<<","<<point.y<<"\n";
             check(iou>.80,"relocated presenter not found");
+            // Do not let a tracked window shrink to a still patch when
+            // the speaker moves inside the same outer rectangle.
+            for(int i=1;i<=12;++i){
+                auto moving=inset.clone();
+                cv::circle(moving,{45+i%12,80},9,{35,80,170},-1);
+                moving.copyTo(desktop(expected));
+                const auto next=locator.locate(desktop,2500000+i*100000);
+                const double overlap=double((next&expected).area())/std::max(1,(next|expected).area());
+                check(overlap>.80,"camera boundary lost during presenter movement");
+            }
         }
         // A different textured window cannot be masked just because it is rectangular.
         cv::Mat other(540,960,CV_8UC3,cv::Scalar(18,18,18));
