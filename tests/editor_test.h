@@ -6,6 +6,9 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QTimer>
+#include <QKeyEvent>
+#include <QShortcut>
+#include <QSlider>
 
 static bool checkVideoEditor(const QString& captureDir)
 {
@@ -26,25 +29,27 @@ static bool checkVideoEditor(const QString& captureDir)
     auto exercise=[&](QDialog* dialog)->bool {
         CHECK(dialog && dialog->windowTitle().startsWith("Video Editor"));
         QWidget *cut=nullptr,*motion=nullptr;
-        QPushButton *apply=nullptr;
-        QComboBox *cutMode=nullptr,*motionMode=nullptr;
+        QPushButton *apply=nullptr,*add=nullptr,*remove=nullptr,*details=nullptr,*action=nullptr;
+        QComboBox *motionMode=nullptr;
         bool detected=false;
         for(auto* w:dialog->findChildren<QWidget*>()) {
             if(w->accessibleName()=="Final video timeline") cut=w;
             if(w->accessibleName()=="Original motion timeline") motion=w;
-            if(w->accessibleName()=="Final video selection") cutMode=qobject_cast<QComboBox*>(w);
             if(w->accessibleName()=="Original motion selection") motionMode=qobject_cast<QComboBox*>(w);
             if(auto* button=qobject_cast<QPushButton*>(w)) {
-                if(button->text()=="Apply to this video") apply=button;
+                if(button->text()=="Save and apply (Ctrl+S)") apply=button;
+                if(button->text()=="Add marker (M)") add=button;
+                if(button->text()=="Delete marker (Del)") remove=button;
+                if(button->text()=="Adjust motion…") details=button;
+                if(button->text()=="Cut fragment (D)") action=button;
                 if(button->isVisible()) CHECK(dialog->rect().contains(QRect(button->mapTo(dialog,QPoint()),button->size())));
             }
             if(auto* label=qobject_cast<QLabel*>(w)) detected |= label->text().contains("detected at last export");
         }
-        CHECK(detected && cut && motion && apply && cutMode && motionMode);
+        CHECK(detected && cut && motion && apply && add && remove && details && action && motionMode);
         CHECK(cut->isVisible() && motion->isVisible() && cut->mapTo(dialog,QPoint()).y()<motion->mapTo(dialog,QPoint()).y());
         CHECK(motionMode->currentIndex()==0);
-        cutMode->setCurrentIndex(1);
-        CHECK(!apply->isEnabled());
+        CHECK(apply->isEnabled() && add->isVisible() && remove->isVisible());
         auto drag=[](QWidget* track,double from,double to) {
             for(auto type:{QEvent::MouseButtonPress,QEvent::MouseMove,QEvent::MouseButtonRelease}) {
                 QPointF pos(6+(track->width()-12)*(type==QEvent::MouseButtonPress?from:to),17);
@@ -53,13 +58,29 @@ static bool checkVideoEditor(const QString& captureDir)
                 QApplication::sendEvent(track,&event);
             }
         };
-        drag(cut,.1,.4);
-        drag(cut,.6,.9);
+        auto click=[&](double at){drag(cut,at,at);};
+        auto key=[&](int code, Qt::KeyboardModifiers modifiers=Qt::NoModifier) {
+            // Activate the registered shortcut by sending a real Qt key event.
+            QKeyEvent press(QEvent::KeyPress,code,modifiers,QString(QChar(code)));
+            QApplication::sendEvent(dialog,&press);
+            QKeyEvent release(QEvent::KeyRelease,code,modifiers);
+            QApplication::sendEvent(dialog,&release);
+            QApplication::processEvents();
+        };
+        click(.1);add->click();CHECK(remove->isEnabled());
+        click(.4);key(Qt::Key_M);CHECK(remove->isEnabled());
+        key(Qt::Key_D);CHECK(action->text()=="Keep fragment (S)");
+        key(Qt::Key_S);CHECK(action->text()=="Cut fragment (D)");
+        key(Qt::Key_D);CHECK(action->text()=="Keep fragment (S)");
+        click(.6);add->click();click(.9);add->click();action->click();
+        CHECK(action->text()=="Keep fragment (S)");
+        auto* zoom=dialog->findChild<QSlider*>();CHECK(zoom && zoom->maximum()>=4);
+        zoom->setValue(zoom->maximum());zoom->setValue(0);
         CHECK(apply->isEnabled() && motionMode->currentIndex()==0);
         CHECK(dialog->grab().save(QDir(captureDir).filePath("editor.png")));
-        motionMode->setCurrentIndex(1);
+        details->click();motionMode->setCurrentIndex(1);
         drag(motion,.15,.25);
-        CHECK(cutMode->currentIndex()==1 && apply->isEnabled());
+        CHECK(apply->isEnabled());
         apply->click();
         return true;
     };
@@ -74,7 +95,7 @@ static bool checkVideoEditor(const QString& captureDir)
     });
     CHECK(runMotionReview(nullptr,source,{},map,{},report));
     const auto saved=MotionMap::loadReview(map,MotionMap::identity(source,4000000));
-    CHECK(saved.cutMode==MotionMap::CutMode::KeepOnly && saved.output.size()==2);
+    CHECK(saved.cutMode==MotionMap::CutMode::Exclude && saved.output.size()==2 && saved.editMarkers.size()==4);
     CHECK(!saved.automatic && saved.motion.size()==1);
     return true;
 }

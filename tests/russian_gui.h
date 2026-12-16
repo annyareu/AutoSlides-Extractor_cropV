@@ -184,7 +184,7 @@ static bool check(QApplication& app, const QDir& dir)
             replace->click();
             return true;
         }));
-        auto* apply = button(editor, "Apply to this video");
+        auto* apply = button(editor, "Save and apply (Ctrl+S)");
         CHECK(apply && apply->isEnabled());
         CHECK(capture(editor, dir, "editor"));
         apply->click();

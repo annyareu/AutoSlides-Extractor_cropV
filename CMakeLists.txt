@@ -21,7 +21,7 @@
 #   PKG_CONFIG_PATH   - Paths to .pc files for pkg-config
 
 cmake_minimum_required(VERSION 3.16)
-project(AutoSlidesExtractor VERSION 2.3.2 LANGUAGES CXX)
+project(AutoSlidesExtractor VERSION 2.3.3 LANGUAGES CXX)
 
 # Enable resource compiler on Windows
 if(WIN32)
@@ -740,7 +740,7 @@ if(AUTOSLIDES_REGION_TESTS)
     target_include_directories(AutoSlides_trashmanager PRIVATE src)
     target_link_libraries(AutoSlides_trashmanager PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME trashmanager COMMAND AutoSlides_trashmanager)
-    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks streamactivity hybridcapture)
+    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks editsegments streamactivity hybridcapture)
         add_executable(AutoSlides_${test} tests/${test}_test.cpp)
         target_include_directories(AutoSlides_${test} PRIVATE src)
         target_compile_features(AutoSlides_${test} PRIVATE cxx_std_17)

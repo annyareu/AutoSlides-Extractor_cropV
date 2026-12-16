@@ -1,0 +1,22 @@
+#include "editsegments.h"
+#include <cassert>
+int main() {
+    using namespace EditSegments;
+    std::vector<Time> marks;
+    std::vector<Range> cuts;
+    assert(add(marks,20,100) && add(marks,40,100));
+    assert(!add(marks,40,100) && !add(marks,0,100) && cuts.empty());
+    assert((fragment(points(marks,cuts,100),40,true)==Range{20,40}));
+    cuts=set(cuts,{20,40},true,100);
+    assert((cuts==std::vector<Range>{{20,40}}));
+    add(marks,30,100);
+    auto part=fragment(points(marks,cuts,100),35);
+    assert((part==Range{30,40}));
+    cuts=set(cuts,part,false,100);
+    assert((cuts==std::vector<Range>{{20,30}}));
+    cuts=set(cuts,{60,90},true,100);
+    assert((cuts==std::vector<Range>{{20,30},{60,90}}));
+    cuts=set(cuts,{10,95},false,100);
+    assert(cuts.empty() && marks.size()==3);
+    assert((fragment(points({}, {},100),100)==Range{0,100}));
+}

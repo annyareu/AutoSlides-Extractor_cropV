@@ -1,6 +1,7 @@
 #pragma once
 
 #include "motionplan.h"
+#include "editsegments.h"
 #include "analysisregions.h"
 
 #include <QDateTime>
@@ -20,6 +21,7 @@ struct Review {
     std::vector<MotionPlan::Range> motion;
     std::vector<MotionPlan::Range> output;
     CutMode cutMode = CutMode::Exclude;
+    std::vector<MotionPlan::Time> editMarkers; // neutral split points; no effect on export
     bool automatic = true;
     bool freezeEnabled = false;
     std::vector<Freeze> freezes;
@@ -143,6 +145,9 @@ inline Review read(const QString& path, const QJsonObject& id, QJsonObject* roi,
         review.cutMode = mode == "keep" ? CutMode::KeepOnly : CutMode::Exclude;
         review.automatic = data.value("automatic").toBool();
         review.output = decodeRanges(data.value("output"), duration);
+        // Optional field: compatible with reviews created before independent markers.
+        for (const auto& value : data.value("editMarkers").toArray())
+            EditSegments::add(review.editMarkers, value.toInteger(-1), duration);
         if (keptRanges(review, duration).empty()) throw std::runtime_error("The review keeps no video");
         review.frameSize = QSize(data.value("frameWidth").toInt(), data.value("frameHeight").toInt());
         if (review.frameSize.isEmpty()) throw std::runtime_error("Invalid review frame dimensions");
@@ -203,10 +208,14 @@ inline bool saveReview(const QString& motionPath, const QJsonObject& id, const Q
             value["rect"] = AnalysisRegions::rectToJson(freeze.rect);
             freezes.append(value);
         }
+        QJsonArray editMarkers;
+        for (const auto t : review.editMarkers)
+            if (t > 0 && t < duration) editMarkers.append(qint64(t));
         const QJsonObject data{
             {"version", 2}, {"source", id}, {"analysisRegions", roi}, {"reviewed", true},
             {"intervals", Detail::encodeRanges(MotionPlan::normalize(review.motion, duration))},
             {"output", Detail::encodeRanges(MotionPlan::normalize(review.output, duration))},
+            {"editMarkers", editMarkers},
             {"cutMode", review.cutMode == CutMode::KeepOnly ? "keep" : "exclude"},
             {"automatic", review.automatic},
             {"frameWidth", review.frameSize.width()}, {"frameHeight", review.frameSize.height()},

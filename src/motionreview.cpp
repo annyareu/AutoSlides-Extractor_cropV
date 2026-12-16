@@ -2,15 +2,20 @@
 #include "motionreview.h"
 #include "editmarksdialog.h"
 #include <QScrollBar>
+#include <QSlider>
 #include "motionmap.h"
 #include "hardwaredecoder.h"
 #include "screenanalysis.h"
 #include "cornerpreview.h"
 #include <QCoreApplication>
 #include <QImage>
+#include <QIcon>
+#include <QPixmap>
 #include <cmath>
 
 #include <QAction>
+#include <QApplication>
+#include <QKeyEvent>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -25,6 +30,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygon>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QShortcut>
@@ -62,6 +68,30 @@ QString rangeLabel(Range range)
     return stamp(range.start) + " – " + stamp(range.end);
 }
 
+// Tab is normally consumed by Qt focus traversal. Here it navigates markers,
+// as in the reference editor; leave nested dialogs and text fields untouched.
+class MarkerNavigation final : public QObject {
+public:
+    MarkerNavigation(QDialog* dialog,std::function<void()> previous,std::function<void()> next)
+        : QObject(dialog),dialog_(dialog),prev_(std::move(previous)),next_(std::move(next)) {
+        qApp->installEventFilter(this);
+    }
+    ~MarkerNavigation() override { qApp->removeEventFilter(this); }
+protected:
+    bool eventFilter(QObject* object,QEvent* event) override {
+        if(event->type()!=QEvent::KeyPress || QApplication::activeModalWidget()!=dialog_)return false;
+        auto* widget=qobject_cast<QWidget*>(object);
+        if(!widget || widget->window()!=dialog_)return false;
+        auto* key=static_cast<QKeyEvent*>(event);
+        if(key->key()==Qt::Key_Backtab || (key->key()==Qt::Key_Tab && key->modifiers()==Qt::ShiftModifier)){prev_();return true;}
+        if(key->key()==Qt::Key_Tab && key->modifiers()==Qt::NoModifier){next_();return true;}
+        return false;
+    }
+private:
+    QDialog* dialog_;
+    std::function<void()> prev_,next_;
+};
+
 class Timeline final : public QWidget {
 public:
     Timeline(std::vector<Range>& marks, Time duration, QColor color, QWidget* parent)
@@ -75,9 +105,56 @@ public:
     std::function<void(Time)> seek;
     std::function<void()> changed;
     std::function<void()> activated;
+    std::function<void()> selectionChanged;
+    std::function<void()> beforeEdit;
+    std::function<void(bool)> setKept;
+    std::vector<Time>* points = nullptr; // final video only
+    std::optional<Range> chosen;
+    std::optional<Time> picked;
+    std::vector<Time> boundaries() const { return EditSegments::points(points ? *points : std::vector<Time>{}, marks_, duration_); }
+    void choose(Time at, bool before = false) {
+        chosen = EditSegments::fragment(boundaries(), at, before);
+        update(); if (selectionChanged) selectionChanged();
+    }
+    void clearChoice() { chosen.reset(); picked.reset(); update(); if(selectionChanged)selectionChanged(); }
+    void selectAtPixel(int px) {
+        const auto t=time(px);picked.reset();
+        int best=7;
+        for(auto b:boundaries()) {const int d=std::abs(px-x(b));if(d<best){best=d;picked=b;}}
+        choose(picked.value_or(t),picked.has_value());seek(picked.value_or(t));
+    }
+    void addPoint(Time at) {
+        if (!points) return;
+        if(at>0 && at<duration_ && std::find(points->begin(),points->end(),at)==points->end()) {
+            if(beforeEdit)beforeEdit();
+            EditSegments::add(*points,at,duration_);
+        }
+        picked=at; choose(at,true); changed();
+    }
+    void erasePoint() {
+        if(!points || !picked || *picked<=0 || *picked>=duration_) return;
+        auto b=boundaries(); auto it=std::find(b.begin(),b.end(),*picked);
+        if(it==b.end() || it==b.begin() || std::next(it)==b.end())return;
+        if(beforeEdit)beforeEdit();
+        const Range merged{*std::prev(it),*std::next(it)};
+        // Merge with the preceding fragment's state; undo restores both states.
+        const bool marked=std::any_of(marks_.begin(),marks_.end(),[&](Range r){return merged.start>=r.start && merged.start<r.end;});
+        marks_=EditSegments::set(std::move(marks_),merged,marked,duration_);
+        points->erase(std::remove(points->begin(),points->end(),*picked),points->end());
+        picked.reset(); chosen=merged; changed(); update();
+    }
+    void setFragment(bool marked) {
+        if(!chosen || !points)return;
+        if(beforeEdit)beforeEdit();
+        // Keep both boundaries even if two adjacent fragments acquire the same state.
+        EditSegments::add(*points,chosen->start,duration_);
+        EditSegments::add(*points,chosen->end,duration_);
+        marks_=EditSegments::set(std::move(marks_),*chosen,marked,duration_);
+        changed(); update();
+    }
 
     int selected() const { return selected_; }
-    void setWindow(Time first, Time last) { window_ = {first, last}; update(); }
+    void setWindow(Time first, Time last) { window_ = {first, last}; if(points)setMinimumHeight(57); update(); }
     void position(Time time) { position_ = time; update(); }
     void select(int mark) { selected_ = mark; update(); }
 
@@ -113,6 +190,19 @@ public:
 
     void jump(bool forward)
     {
+        if (points) {
+            auto b=boundaries();
+            if(forward) {
+                auto i=std::upper_bound(b.begin(),b.end(),position_);
+                if(i==b.end())return;
+                picked=*i; choose(*i,true); seek(*i);
+            } else {
+                auto i=std::lower_bound(b.begin(),b.end(),position_);
+                if(i==b.begin())return;
+                --i; picked=*i; choose(*i,false); seek(*i);
+            }
+            return;
+        }
         if (!showMarks_) {
             if (forward) {
                 for (auto r : colored_) if (r.start > position_) { seek(r.start); return; }
@@ -144,10 +234,23 @@ protected:
     {
         QPainter paint(this);
         paint.fillRect(rect(), palette().base());
-        paint.fillRect(6, 9, std::max(1, width() - 12), 20, palette().mid());
+        paint.fillRect(6, 9, std::max(1, width() - 12), 20, points ? QColor("#9e4145") : palette().mid().color());
         for (auto range : colored_)
             paint.fillRect(rectangle(range), color_);
-        if (showMarks_) {
+        if (points) {
+            for(auto t:boundaries()) {
+                const bool selected=picked && *picked==t;
+                paint.setPen(QPen(selected ? QColor("#ffcf72") : QColor("#eeeeee"),selected?3:2));
+                paint.drawLine(x(t),5,x(t),32);
+                paint.setBrush(selected ? QColor("#ffcf72") : QColor("#eeeeee"));
+                paint.drawPolygon(QPolygon({QPoint(x(t)-4,3),QPoint(x(t)+4,3),QPoint(x(t),9)}));
+            }
+            if(chosen) {
+                paint.setPen(QPen(QColor("#ffc46b"),2));
+                paint.setBrush(Qt::NoBrush);
+                paint.drawRect(rectangle(*chosen).adjusted(0,-2,0,2));
+            }
+        } else if (showMarks_) {
             for (int i = 0; i < int(marks_.size()); ++i) {
                 const auto range = (dragging_ && edge_ && i == selected_) ? *dragging_ : marks_[i];
                 paint.setPen(QPen(i == selected_ ? QColor("#ffc46b") : palette().text().color(), 2));
@@ -157,6 +260,7 @@ protected:
             }
         }
         if (dragging_) {
+            paint.setBrush(Qt::NoBrush);
             paint.fillRect(rectangle(*dragging_), QColor(255, 195, 106, 95));
             paint.setPen(QPen(QColor("#ffc46b"), 2));
             paint.drawRect(rectangle(*dragging_).adjusted(0, -2, 0, 2));
@@ -166,6 +270,16 @@ protected:
         paint.drawLine(cursor, 3, cursor, 35);
         paint.setPen(QPen(Qt::white, 2));
         paint.drawLine(cursor, 3, cursor, 35);
+        if(points) {
+            paint.setPen(palette().text().color());
+            const int count=std::max(2,width()/170);
+            for(int i=0;i<=count;++i) {
+                const Time t=window_.start + (window_.end-window_.start)*i/count;
+                const int px=x(t);paint.drawLine(px,36,px,41);
+                const auto label=stamp(t);const int len=paint.fontMetrics().horizontalAdvance(label);
+                paint.drawText(std::clamp(px-len/2,0,std::max(0,width()-len)),54,label);
+            }
+        }
     }
 
     void mousePressEvent(QMouseEvent* event) override
@@ -174,6 +288,16 @@ protected:
         if (activated) activated();
         pressedX_ = qRound(event->position().x());
         origin_ = time(pressedX_);
+        if(points) {
+            picked.reset();
+            int best=7;
+            for(auto t:boundaries()) {
+                const int d=std::abs(pressedX_-x(t));
+                if(d<best){best=d;picked=t;}
+            }
+            choose(picked.value_or(origin_),picked.has_value());
+            return;
+        }
         int mark = -1;
         edge_ = 0;
         if (showMarks_) {
@@ -197,7 +321,13 @@ protected:
         if (!dragging_ && std::abs(px - pressedX_) < 4) return;
         const Time target = time(px);
         Range range{std::min(origin_, target), std::max(origin_, target)};
-        if (edge_ && selected_ >= 0) {
+        if(points && picked && *picked>0 && *picked<duration_) {
+            auto b=boundaries(); auto i=std::find(b.begin(),b.end(),*picked);
+            if(i!=b.end() && i!=b.begin() && std::next(i)!=b.end()) {
+                const auto t=std::clamp(target,*std::prev(i)+1,*std::next(i)-1);
+                range={std::min(t,*picked),std::max(t,*picked)};
+            }
+        } else if (edge_ && selected_ >= 0) {
             range = marks_[selected_];
             if (edge_ < 0) {
                 const auto first = selected_ > 0 ? marks_[selected_ - 1].end : Time(0);
@@ -214,6 +344,28 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         if (event->button() != Qt::LeftButton) return;
+        if(points) {
+            if(dragging_ && dragging_->end>dragging_->start) {
+                if(beforeEdit)beforeEdit();
+                if(picked && *picked>0 && *picked<duration_) {
+                    auto b=boundaries();auto i=std::find(b.begin(),b.end(),*picked);
+                    if(i!=b.end() && i!=b.begin() && std::next(i)!=b.end()) {
+                        const Time old=*picked;
+                        const Time t=std::clamp(time(qRound(event->position().x())),*std::prev(i)+1,*std::next(i)-1);
+                        for(auto& r:marks_) {if(r.start==old)r.start=t;if(r.end==old)r.end=t;}
+                        points->erase(std::remove(points->begin(),points->end(),old),points->end());
+                        EditSegments::add(*points,t,duration_); picked=t;choose(t,true);seek(t);
+                    }
+                } else {
+                    chosen=*dragging_;picked.reset();
+                    EditSegments::add(*points,chosen->start,duration_);
+                    EditSegments::add(*points,chosen->end,duration_);
+                    seek(chosen->start);
+                }
+                changed();
+            } else seek(picked.value_or(origin_));
+            dragging_.reset();update();return;
+        }
         if (dragging_ && dragging_->end > dragging_->start) {
             const auto range = *dragging_;
             store(range, edge_ ? selected_ : -1);
@@ -226,6 +378,12 @@ protected:
         update();
     }
 
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if(!points || event->button()!=Qt::LeftButton || !setKept)return;
+        choose(time(qRound(event->position().x())));
+        const bool isKept=std::any_of(colored_.begin(),colored_.end(),[&](Range r){return chosen->start>=r.start && chosen->end<=r.end;});
+        setKept(!isKept);
+    }
 private:
     void normalizeAndSelect(Time start)
     {
@@ -278,7 +436,7 @@ public:
     {
         setMinimumSize(320, 180);
         setFocusPolicy(Qt::StrongFocus);
-        setToolTip(UILanguage::text("Silent sampled preview. Space plays or pauses. Left and Right skip ten seconds."));
+        setToolTip(UILanguage::text("Silent preview. Space plays or pauses. Left and Right move one second."));
     }
 
     void present(const QImage& image, const std::vector<MotionMap::Freeze>& visible)
@@ -616,15 +774,19 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     playbackRow->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(controlPanel);
     auto* play = button(playbackRow, UILanguage::text("Play"));
-    auto* back = button(playbackRow, UILanguage::text("−10 s"));
-    auto* forward = button(playbackRow, UILanguage::text("+10 s"));
+    auto* back = button(playbackRow, UILanguage::text("← 1 s"));
+    auto* forward = button(playbackRow, UILanguage::text("1 s →"));
+    back->setToolTip(UILanguage::text("Move one second backward (Left)"));
+    forward->setToolTip(UILanguage::text("Move one second forward (Right)"));
     auto* previous = button(playbackRow, UILanguage::text("Previous mark"));
     auto* next = button(playbackRow, UILanguage::text("Next mark"));
+    previous->setToolTip(UILanguage::text("Previous marker (Shift+Tab)"));
+    next->setToolTip(UILanguage::text("Next marker (Tab)"));
     playbackRow->addStretch();
     auto* timeLabel = new QLabel(&dialog);
     timeLabel->setToolTip(UILanguage::text("Playhead on the source timeline"));
     playbackRow->addWidget(timeLabel);
-    auto* movingInstructions = new QLabel(UILanguage::text("Drag to mark a range. Drag its edges to adjust it."), &dialog);
+    auto* movingInstructions = new QLabel(UILanguage::text("M sets a marker. Double-click a fragment to cut or restore it."), &dialog);
     movingInstructions->setWordWrap(true);
     auto* zoomRow = new QHBoxLayout;
     layout->addLayout(zoomRow);
@@ -632,10 +794,19 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* visibleTimes = new QLabel(&dialog);
     zoomRow->addWidget(visibleTimes);
     zoomRow->addWidget(new QLabel(UILanguage::text("Zoom"), &dialog));
-    auto* zoom = new QComboBox(&dialog);
+    auto* zoomOut=button(zoomRow,QStringLiteral("−"));
+    auto* zoom = new QSlider(Qt::Horizontal,&dialog);
     zoom->setAccessibleName(UILanguage::text("Zoom"));
-    zoom->addItems({UILanguage::text("Entire video"), UILanguage::text("60 s"), UILanguage::text("10 s"), UILanguage::text("1 s")});
+    zoom->setToolTip(UILanguage::text("Zoom the timeline around the current position; + and − also work."));
+    zoom->setMaximumWidth(140);
+    std::vector<Time> spans{duration};
+    for(Time size:{300*second,60*second,10*second,second,Time(100000),Time(10000),Time(1000)})
+        if(size<duration)spans.push_back(size);
+    zoom->setRange(0,int(spans.size())-1);
     zoomRow->addWidget(zoom);
+    auto* zoomIn=button(zoomRow,QStringLiteral("+"));
+    QObject::connect(zoomOut,&QPushButton::clicked,&dialog,[=]{zoom->setValue(zoom->value()-1);});
+    QObject::connect(zoomIn,&QPushButton::clicked,&dialog,[=]{zoom->setValue(zoom->value()+1);});
     auto* pan = new QScrollBar(Qt::Horizontal, &dialog);
     pan->setAccessibleName(UILanguage::text("Visible time range"));
     layout->addWidget(pan);
@@ -651,20 +822,32 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     cutHeader->addWidget(new QLabel(UILanguage::text("<b>Final video</b>"), &dialog));
     auto* cutStatus = new QLabel(&dialog);
     cutHeader->addWidget(cutStatus, 1);
-    auto* cutMode = new QComboBox(&dialog);
-    cutMode->addItems({UILanguage::text("Exclude marked ranges"), UILanguage::text("Keep only marked ranges")});
-    cutMode->setAccessibleName(UILanguage::text("Final video selection"));
-    cutHeader->addWidget(cutMode);
-    auto* cutActions = button(cutHeader, UILanguage::text("Ranges"));
-    cutActions->setAccessibleName(UILanguage::text("Final video range actions"));
     auto* importMarks = button(cutHeader, UILanguage::text("Import…"));
-    auto* saveMarks = button(cutHeader, UILanguage::text("Save…"));
+    auto* saveMarks = button(cutHeader, UILanguage::text("Save marks to file…"));
     auto* resetMarks = button(cutHeader, UILanguage::text("Reset"));
     importMarks->setToolTip(UILanguage::text("Paste times or open a file to choose the parts to keep or cut."));
     saveMarks->setToolTip(UILanguage::text("Save final video marks to a separate file."));
     auto* cutTrack = new Timeline(review.output, duration, QColor("#369268"), &dialog);
     cutTrack->setAccessibleName(UILanguage::text("Final video timeline"));
+    cutTrack->points=&review.editMarkers;
+    cutTrack->setToolTip(UILanguage::text("Click to select. Double-click to cut or restore. Drag a marker to move it."));
     trackLayout->addWidget(cutTrack);
+    auto* markerRow = new QHBoxLayout;
+    trackLayout->addLayout(markerRow);
+    auto* addMarker=button(markerRow, UILanguage::text("Add marker (M)"));
+    auto* deleteMarker=button(markerRow, UILanguage::text("Delete marker (Del)"));
+    auto* selectionLabel=new QLabel(&dialog);
+    markerRow->addWidget(selectionLabel,1);
+    auto* fragmentAction=button(markerRow,UILanguage::text("Cut fragment (D)"));
+    QPixmap scissors(20,20);scissors.fill(Qt::transparent);
+    {
+        QPainter p(&scissors);p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(fragmentAction->palette().buttonText().color(),1.7,Qt::SolidLine,Qt::RoundCap));
+        p.drawEllipse(QRectF(2,12,6,6));p.drawEllipse(QRectF(12,12,6,6));
+        p.drawLine(QPointF(6,12),QPointF(16,2));p.drawLine(QPointF(14,12),QPointF(4,2));
+    }
+    fragmentAction->setIcon(QIcon(scissors));
+    auto* markerHelp=button(markerRow,UILanguage::text("Keys (F1)"));
 
     auto* motionHeader = new QHBoxLayout;
     trackLayout->addLayout(motionHeader);
@@ -679,6 +862,12 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* scan = button(motionHeader, UILanguage::text("Find motion"));
     auto* motionActions = button(motionHeader, UILanguage::text("Ranges"));
     motionActions->setAccessibleName(UILanguage::text("Original motion range actions"));
+    auto* motionDetails=button(motionHeader,UILanguage::text("Adjust motion…"));
+    motionMode->hide();scan->hide();motionActions->hide();
+    QObject::connect(motionDetails,&QPushButton::clicked,&dialog,[=]{
+        const bool show=!motionMode->isVisible();
+        motionMode->setVisible(show);scan->setVisible(show);motionActions->setVisible(show);
+    });
     auto* motionTrack = new Timeline(review.motion, duration, QColor("#3e7ec9"), &dialog);
     motionTrack->setAccessibleName(UILanguage::text("Original motion timeline"));
     trackLayout->addWidget(motionTrack);
@@ -693,7 +882,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* freezeList = new QComboBox(&dialog);
     freezeList->setAccessibleName(UILanguage::text("Frozen area time intervals"));
     freezeRow->addWidget(freezeList, 1);
-    auto* freezeAdd = button(freezeRow, UILanguage::text("Add area…"));
+    auto* freezeAdd = button(freezeRow, UILanguage::text("Freeze selected fragment…"));
     auto* freezeActions = button(freezeRow, UILanguage::text("Area actions"));
 
     auto* drawingPanel = new QWidget(&dialog);
@@ -713,12 +902,11 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     status->setWordWrap(true);
     footer->addWidget(status, 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    auto* apply = buttons->addButton(UILanguage::text("Apply to this video"), QDialogButtonBox::AcceptRole);
+    auto* apply = buttons->addButton(UILanguage::text("Save and apply (Ctrl+S)"), QDialogButtonBox::AcceptRole);
     footer->addWidget(buttons);
     apply->setToolTip(UILanguage::text("Save the final video ranges, motion mode and frozen areas for this source."));
 
     Time position = 0;
-    Timeline* activeTrack = cutTrack;
     QTimer playback;
     playback.setInterval(200);
     auto stopPlayback = [&] {
@@ -752,9 +940,8 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             pan->setValue(qRound(10000000.0 * double(firstVisible) / double(duration - span)));
         }
     };
-    QObject::connect(zoom, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
-        const Time spans[] = {duration, 60 * second, 10 * second, second};
-        if (index < 0 || index >= 4) return;
+    QObject::connect(zoom, &QSlider::valueChanged, &dialog, [&](int index) {
+        if (index < 0 || index >= int(spans.size())) return;
         span = std::min(duration, spans[index]);
         showWindow(position - span / 2);
     });
@@ -793,6 +980,21 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             }
         }
     }
+    auto selectionKept=[&]{
+        if(!cutTrack->chosen)return false;
+        const auto kept=MotionMap::keptRanges(review,duration);const auto selected=*cutTrack->chosen;
+        return std::any_of(kept.begin(),kept.end(),[&](Range r){return selected.start>=r.start && selected.end<=r.end;});
+    };
+    auto refreshSelection=[&] {
+        fragmentAction->setEnabled(cutTrack->chosen.has_value() && !drawing);
+        freezeAdd->setEnabled(cutTrack->chosen.has_value() && !drawing);
+        const bool cut=cutTrack->chosen && !selectionKept();
+        fragmentAction->setText(UILanguage::text(cut ? "Keep fragment (S)" : "Cut fragment (D)"));
+        fragmentAction->setToolTip(UILanguage::text(cut ? "Mark fragment to keep (S)" : "Mark fragment to cut (D)"));
+        fragmentAction->setStyleSheet(cut ? QStringLiteral("QPushButton { background-color: #9e4145; color: white; }") : QString());
+        deleteMarker->setEnabled(cutTrack->picked && *cutTrack->picked>0 && *cutTrack->picked<duration);
+        selectionLabel->setText(cutTrack->chosen ? UILanguage::text("Selected: %1").arg(rangeLabel(*cutTrack->chosen)) : UILanguage::text("Green: keep · Red: cut"));
+    };
     auto refresh = [&] {
         const auto kept = MotionMap::keptRanges(review, duration);
         cutTrack->display(kept);
@@ -810,7 +1012,8 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         cutStatus->setToolTip(UILanguage::text("Green ranges appear in the final video, in source order, with their audio."));
         motionStatus->setToolTip(UILanguage::text("Blue ranges keep the original moving image when they intersect the kept video."));
         saveMarks->setEnabled(!review.output.empty() && !kept.empty());
-        resetMarks->setEnabled(!review.output.empty() || review.cutMode == MotionMap::CutMode::KeepOnly);
+        resetMarks->setEnabled(!review.output.empty() || !review.editMarkers.empty() || review.cutMode == MotionMap::CutMode::KeepOnly);
+        refreshSelection();
         apply->setEnabled(!kept.empty() && !drawing);
     };
     auto refreshFreezes = [&](int selected) {
@@ -820,20 +1023,33 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         for (const auto& freeze : review.freezes) freezeList->addItem(rangeLabel(freeze.range));
         if (review.freezes.empty()) freezeList->addItem(UILanguage::text("No frozen areas"));
         else freezeList->setCurrentIndex(std::clamp(selected, 0, int(review.freezes.size()) - 1));
-        freezeList->setEnabled(!review.freezes.empty());
-        freezeActions->setEnabled(!review.freezes.empty());
+        freezeList->setVisible(!review.freezes.empty());
+        freezeActions->setVisible(!review.freezes.empty());
+        freezeEnabled->setVisible(!review.freezes.empty());
         refresh();
     };
     auto refreshModes = [&] {
-        const QSignalBlocker cutBlock(cutMode);
         const QSignalBlocker motionBlock(motionMode);
-        cutMode->setCurrentIndex(review.cutMode == MotionMap::CutMode::KeepOnly ? 1 : 0);
         motionMode->setCurrentIndex(review.automatic ? 0 : 1);
         refresh();
     };
     const auto marksDir = QFileInfo(captureReport.isEmpty() ? source : captureReport).absolutePath();
+    struct CutEdit { std::vector<Range> output; std::vector<Time> points; MotionMap::CutMode mode; };
+    std::vector<CutEdit> undo,redo;
+    auto snapshot=[&]{return CutEdit{review.output,review.editMarkers,review.cutMode};};
+    auto checkpoint=[&]{undo.push_back(snapshot());if(undo.size()>100)undo.erase(undo.begin());redo.clear();};
+    auto restore=[&](std::vector<CutEdit>& from,std::vector<CutEdit>& to) {
+        if(from.empty())return;
+        to.push_back(snapshot());auto edit=std::move(from.back());from.pop_back();
+        review.output=std::move(edit.output);review.editMarkers=std::move(edit.points);review.cutMode=edit.mode;
+        cutTrack->clearChoice();refreshModes();
+    };
+    cutTrack->beforeEdit=checkpoint;
+    cutTrack->selectionChanged=refreshSelection;
     auto replaceCuts = [&](std::vector<Range> marks, bool keep) {
-        activeTrack = cutTrack;
+        checkpoint();
+        review.editMarkers.clear();
+        cutTrack->clearChoice();
         review.output = std::move(marks);
         review.cutMode = keep ? MotionMap::CutMode::KeepOnly : MotionMap::CutMode::Exclude;
         cutTrack->select(-1);
@@ -855,23 +1071,15 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         stopPlayback();
         replaceCuts({}, false);
     });
-    cutTrack->seek = seek;
-    motionTrack->seek = seek;
-    cutTrack->activated = [&] { activeTrack = cutTrack; };
-    motionTrack->activated = [&] { activeTrack = motionTrack; };
+    cutTrack->seek = [&](Time t){stopPlayback();seek(t);};
+    motionTrack->seek = cutTrack->seek;
     cutTrack->changed = refresh;
     motionTrack->changed = [&] {
         review.automatic = false;
         refreshModes();
     };
-    QObject::connect(cutMode, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
-        review.cutMode = index == 0 ? MotionMap::CutMode::Exclude : MotionMap::CutMode::KeepOnly;
-        activeTrack = cutTrack;
-        refresh();
-    });
     QObject::connect(motionMode, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
         review.automatic = index == 0;
-        activeTrack = motionTrack;
         refresh();
     });
 
@@ -888,21 +1096,72 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         play->setText(UILanguage::text("Pause"));
     };
     auto step = [&](Time distance) {
-        if (!drawing) seek(std::clamp(position + distance, Time(0), Time(duration)));
+        if (!drawing) {stopPlayback();seek(std::clamp(position + distance, Time(0), Time(duration)));}
     };
     QObject::connect(play, &QPushButton::clicked, &dialog, togglePlayback);
-    QObject::connect(back, &QPushButton::clicked, &dialog, [&] { step(-10 * second); });
-    QObject::connect(forward, &QPushButton::clicked, &dialog, [&] { step(10 * second); });
-    QObject::connect(previous, &QPushButton::clicked, &dialog, [&] { activeTrack->jump(false); });
-    QObject::connect(next, &QPushButton::clicked, &dialog, [&] { activeTrack->jump(true); });
+    QObject::connect(back, &QPushButton::clicked, &dialog, [&] { step(-second); });
+    QObject::connect(forward, &QPushButton::clicked, &dialog, [&] { step(second); });
+    auto prevMark=[&]{if(!drawing){stopPlayback();cutTrack->jump(false);}};
+    auto nextMark=[&]{if(!drawing){stopPlayback();cutTrack->jump(true);}};
+    QObject::connect(previous, &QPushButton::clicked, &dialog, prevMark);
+    QObject::connect(next, &QPushButton::clicked, &dialog, nextMark);
+    auto markHere=[&]{if(!drawing){stopPlayback();cutTrack->addPoint(position);}};
+    auto eraseHere=[&]{if(!drawing){stopPlayback();cutTrack->erasePoint();}};
+    auto setKept=[&](bool keep){
+        if(drawing || !cutTrack->chosen)return;
+        stopPlayback();cutTrack->setFragment(keep == (review.cutMode==MotionMap::CutMode::KeepOnly));
+    };
+    cutTrack->setKept=setKept;
+    QObject::connect(fragmentAction,&QPushButton::clicked,&dialog,[&]{setKept(!selectionKept());});
+    QObject::connect(addMarker,&QPushButton::clicked,&dialog,markHere);
+    QObject::connect(deleteMarker,&QPushButton::clicked,&dialog,eraseHere);
+    cutTrack->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(cutTrack,&QWidget::customContextMenuRequested,&dialog,[&](QPoint at){
+        cutTrack->selectAtPixel(at.x());
+        QMenu menu(&dialog);
+        auto* add=menu.addAction(UILanguage::text("Add marker (M)"));
+        auto* del=menu.addAction(UILanguage::text("Delete marker (Del)"));
+        auto* keep=menu.addAction(UILanguage::text("Keep fragment (S)"));
+        auto* cut=menu.addAction(UILanguage::text("Cut fragment (D)"));
+        del->setEnabled(deleteMarker->isEnabled());
+        keep->setEnabled(cutTrack->chosen.has_value());cut->setEnabled(keep->isEnabled());
+        auto* action=menu.exec(cutTrack->mapToGlobal(at));
+        if(action==add)markHere();else if(action==del)eraseHere();else if(action==keep)setKept(true);else if(action==cut)setKept(false);
+    });
+    auto showKeys=[&]{
+        stopPlayback();
+        QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),UILanguage::text("M: add marker\nDelete: remove selected marker\nD / S: cut / keep selected fragment\nTab / Shift+Tab: next / previous marker\nSpace: play / pause\nLeft / Right: move 1 second\nCtrl+Left / Ctrl+Right: move one nominal frame\nCtrl+Z / Ctrl+Y: undo / redo\nHome / End: start / end\nCtrl+S: save and apply"));
+    };
+    QObject::connect(markerHelp,&QPushButton::clicked,&dialog,showKeys);
     auto shortcut = [&](int key, const std::function<void()>& action) {
-        auto* result = new QShortcut(QKeySequence(key), video);
-        result->setContext(Qt::WidgetShortcut);
+        auto* result = new QShortcut(QKeySequence(key), &dialog);
+        result->setContext(Qt::WindowShortcut);
         QObject::connect(result, &QShortcut::activated, &dialog, action);
     };
-    shortcut(Qt::Key_Left, [&] { step(-10 * second); });
-    shortcut(Qt::Key_Right, [&] { step(10 * second); });
+    const Time frameStep=info.frameRate>0 ? std::max<Time>(1,std::llround(second/info.frameRate)) : 33333;
+    shortcut(Qt::Key_Left, [&] { stopPlayback();step(-second); });
+    shortcut(Qt::Key_Right, [&] { stopPlayback();step(second); });
+    shortcut(Qt::CTRL | Qt::Key_Left, [&] { stopPlayback();step(-frameStep); });
+    shortcut(Qt::CTRL | Qt::Key_Right, [&] { stopPlayback();step(frameStep); });
     shortcut(Qt::Key_Space, togglePlayback);
+    shortcut(Qt::Key_M, markHere);
+    shortcut(0x042c, markHere); // Russian keyboard: physical M (Ь)
+    shortcut(Qt::Key_Delete, eraseHere);
+    shortcut(Qt::Key_D,[&]{setKept(false);});
+    shortcut(0x0412,[&]{setKept(false);}); // physical D (В)
+    shortcut(Qt::Key_S,[&]{setKept(true);});
+    shortcut(0x042b,[&]{setKept(true);}); // physical S (Ы)
+    MarkerNavigation markerNavigation(&dialog,prevMark,nextMark);
+    shortcut(Qt::Key_Home,[&]{if(!drawing){stopPlayback();seek(0);}});
+    shortcut(Qt::Key_End,[&]{if(!drawing){stopPlayback();seek(duration);}});
+    shortcut(Qt::CTRL | Qt::Key_Z,[&]{if(!drawing)restore(undo,redo);});
+    shortcut(Qt::CTRL | Qt::Key_Y,[&]{if(!drawing)restore(redo,undo);});
+    shortcut(Qt::CTRL | Qt::Key_S,[&]{if(!drawing && apply->isEnabled())apply->click();});
+    shortcut(Qt::Key_F1,showKeys);
+    shortcut(Qt::SHIFT | Qt::Key_Left,[&]{step(-10*second);});
+    shortcut(Qt::SHIFT | Qt::Key_Right,[&]{step(10*second);});
+    shortcut(Qt::Key_Plus,[&]{if(!drawing)zoom->setValue(zoom->value()+1);});
+    shortcut(Qt::Key_Minus,[&]{if(!drawing)zoom->setValue(zoom->value()-1);});
 
     auto initialRange = [&] {
         const Time start = std::min(position, duration - 1);
@@ -918,7 +1177,6 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         control->setMenu(menu);
         const auto* rangeList = &ranges;
         QObject::connect(menu, &QMenu::aboutToShow, &dialog, [&, timeline, edit, remove, clear, rangeList] {
-            activeTrack = timeline;
             edit->setEnabled(timeline->selectedRange().has_value());
             remove->setEnabled(timeline->selectedRange().has_value());
             clear->setEnabled(!rangeList->empty());
@@ -941,7 +1199,6 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
                 timeline->clear();
         });
     };
-    configureRanges(cutActions, cutTrack, review.output);
     configureRanges(motionActions, motionTrack, review.motion);
 
     auto setDrawing = [&](bool active) {
@@ -981,9 +1238,12 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     });
     QObject::connect(freezeAdd, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
-        const auto initial = activeTrack->selectedRange().value_or(initialRange());
-        if (const auto range = editRange(&dialog, UILanguage::text("Freeze area interval"), initial, duration, position))
-            beginDrawing(*range, -1);
+        const auto chosen=cutTrack->chosen;
+        if(!chosen) {
+            QMessageBox::information(&dialog,UILanguage::text("Freeze area interval"),UILanguage::text("First select a fragment on the final video timeline."));
+            return;
+        }
+        beginDrawing(*chosen,-1);
     });
     QObject::connect(finishDrawing, &QPushButton::clicked, &dialog, [&] {
         const auto rect = video->selection();
@@ -1075,8 +1335,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             review.motion = std::move(ranges);
             review.automatic = false;
             motionTrack->select(-1);
-            activeTrack = motionTrack;
-            refreshModes();
+                refreshModes();
             status->setText(UILanguage::text("Motion ranges imported."));
         } catch (const std::exception& error) {
             QMessageBox::warning(&dialog, UILanguage::text("Import motion ranges"), UILanguage::message(QString::fromUtf8(error.what())));
@@ -1114,7 +1373,6 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         }
         review.motion = std::move(found);
         review.automatic = false;
-        activeTrack = motionTrack;
         motionTrack->select(-1);
         refreshModes();
         status->setText(UILanguage::text("Inspect the suggested ranges before applying."));
@@ -1160,6 +1418,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
 
     refreshModes();
     refreshFreezes(0);
+    showWindow(0);
     seek(0);
     video->setFocus();
     const bool accepted = dialog.exec() == QDialog::Accepted;

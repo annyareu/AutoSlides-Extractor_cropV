@@ -187,7 +187,7 @@ bool HardwareDecoder::previewFrame(double seconds, cv::Mat& result)
         !std::isfinite(seconds)) return false;
     seconds = std::max(0.0, seconds);
     if (m_videoInfo.duration > 0.0)
-        seconds = std::min(seconds, std::max(0.0, m_videoInfo.duration - 0.1));
+        seconds = std::min(seconds, std::max(0.0, m_videoInfo.duration - 0.000001));
     const auto* stream = m_formatContext->streams[m_videoStreamIndex];
     const double unit = av_q2d(stream->time_base);
     if (!(unit > 0.0)) return false;
