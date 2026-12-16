@@ -33,6 +33,18 @@ inline std::vector<Range> set(std::vector<Range> ranges, Range r, bool marked, T
     }
     return MotionPlan::normalize(std::move(remaining),duration);
 }
+// A single editing meaning: red ranges are always cuts, regardless of
+// the import's or previous project's choice of saved vs removed intervals.
+inline std::vector<Range> complement(const std::vector<Range>& ranges, Time duration) {
+    std::vector<Range> result;
+    Time cursor=0;
+    for (auto r:MotionPlan::normalize(ranges,duration)) {
+        if(cursor<r.start)result.push_back({cursor,r.start});
+        cursor=r.end;
+    }
+    if(cursor<duration)result.push_back({cursor,duration});
+    return result;
+}
 inline bool add(std::vector<Time>& marks,Time t,Time duration) {
     if(t<=0 || t>=duration || std::find(marks.begin(),marks.end(),t)!=marks.end()) return false;
     marks.push_back(t);std::sort(marks.begin(),marks.end());return true;

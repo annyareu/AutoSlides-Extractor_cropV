@@ -19,4 +19,13 @@ int main() {
     cuts=set(cuts,{10,95},false,100);
     assert(cuts.empty() && marks.size()==3);
     assert((fragment(points({}, {},100),100)==Range{0,100}));
+    // A previous "keep only" project becomes cuts without changing any
+    // output time. After loading, S and D operate in the same orientation.
+    cuts=complement({{10,30},{60,90}},100);
+    assert((cuts==std::vector<Range>{{0,10},{30,60},{90,100}}));
+    cuts=set(cuts,{30,40},false,100);
+    cuts=set(cuts,{70,80},true,100);
+    assert((complement(cuts,100)==std::vector<Range>{{10,40},{60,70},{80,90}}));
+    assert(complement({{0,100}},100).empty());
+    assert((complement({},100)==std::vector<Range>{{0,100}}));
 }

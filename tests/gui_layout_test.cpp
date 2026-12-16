@@ -15,7 +15,8 @@
 #include <QDebug>
 #include <QLayout>
 
-#define CHECK(condition) do { if (!(condition)) { qCritical() << "GUI FAIL:" << #condition; return false; } } while (false)
+#include <cstdio>
+#define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "GUI FAIL at %s:%d: %s\n", __FILE__, __LINE__, #condition); std::fflush(stderr); return false; } } while (false)
 
 #include "review_files_test.h"
 #include "editor_test.h"
@@ -115,6 +116,8 @@ int main(int argc, char** argv)
     QTemporaryDir root;
     if (!root.isValid()) return 1;
     qputenv("ASE_SETTINGS_FILE", QDir(root.path()).filePath("settings.ini").toUtf8());
+    qputenv("QT_FORCE_STDERR_LOGGING", "1");
+    qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
     QApplication app(argc, argv);
     app.setApplicationName("AutoSlides Extractor");
     app.setOrganizationName("AutoSlidesExtractor");

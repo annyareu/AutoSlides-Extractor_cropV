@@ -11,6 +11,10 @@
 #include <QSlider>
 #include <QWheelEvent>
 #include <QMediaPlayer>
+#include <QAudioOutput>
+#include <QVideoSink>
+#include <QVideoFrame>
+#include <QElapsedTimer>
 #include <QEventLoop>
 
 static bool checkVideoEditor(const QString& captureDir)
@@ -86,11 +90,19 @@ static bool checkVideoEditor(const QString& captureDir)
         zoom->setValue(zoom->maximum());zoom->setValue(0);
         CHECK(apply->isEnabled() && motionMode->currentIndex()==0);
         // Space must always play/pause, even with a navigation button focused.
-        auto* media=dialog->findChild<QMediaPlayer*>();CHECK(media);
+        auto* media=dialog->findChild<QMediaPlayer*>();CHECK(media && media->audioOutput() && media->videoSink());
+        int rendered=0;
+        QObject frameObserver;
+        QObject::connect(media->videoSink(), &QVideoSink::videoFrameChanged, &frameObserver, [&](const QVideoFrame& frame){if(frame.isValid())++rendered;});
         click(.1);
         key(Qt::Key_Space);
-        QEventLoop wait;QTimer::singleShot(900,&wait,&QEventLoop::quit);wait.exec();
-        CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500);
+        QElapsedTimer elapsed;elapsed.start();
+        while(elapsed.elapsed()<2500 && !(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2)) {
+            QEventLoop wait; QTimer::singleShot(50,&wait,&QEventLoop::quit); wait.exec();
+            if(media->error()!=QMediaPlayer::NoError)break;
+        }
+        if(media->error()!=QMediaPlayer::NoError)std::fprintf(stderr,"Media error: %s\n",media->errorString().toUtf8().constData());
+        CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2);
         key(Qt::Key_Space);
         CHECK(media->playbackState()!=QMediaPlayer::PlayingState);
         CHECK(dialog->grab().save(QDir(captureDir).filePath("editor.png")));
@@ -110,8 +122,26 @@ static bool checkVideoEditor(const QString& captureDir)
         if(!exercise(dialog) && dialog) dialog->reject();
     });
     CHECK(runMotionReview(nullptr,source,{},map,{},report));
-    const auto saved=MotionMap::loadReview(map,MotionMap::identity(source,4000000));
+    QJsonObject originalRegions;
+    const auto saved=MotionMap::loadReview(map,MotionMap::identity(source,4000000),&originalRegions);
     CHECK(saved.cutMode==MotionMap::CutMode::Exclude && saved.output.size()==2 && saved.editMarkers.size()==4);
     CHECK(!saved.automatic && saved.motion.size()==1);
+    // Opening an equivalent legacy keep-list must show the exact same cuts.
+    auto legacy=saved;
+    legacy.output=MotionMap::keptRanges(saved,4000000);
+    legacy.cutMode=MotionMap::CutMode::KeepOnly;
+    CHECK(MotionMap::saveReview(map,MotionMap::identity(source,4000000),originalRegions,legacy));
+    watchdog.start(5000);
+    QTimer::singleShot(50,&watchdog,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        for(auto* button:dialog->findChildren<QPushButton*>()) {
+            if(button->text()=="Save and apply (Ctrl+S)") { button->click(); return; }
+        }
+        dialog->reject();
+    });
+    CHECK(runMotionReview(nullptr,source,{},map,{},report));
+    auto reopened=MotionMap::loadReview(map,MotionMap::identity(source,4000000));
+    CHECK(reopened.cutMode==MotionMap::CutMode::Exclude && reopened.output==saved.output && reopened.editMarkers==saved.editMarkers);
     return true;
 }
