@@ -1,109 +1,187 @@
 #pragma once
 #include "motionmap.h"
 #include "screenactivity.h"
-#include "paneltracker.h"
+#include "hybridcapture.h"
 #include "streamactivity.h"
+#include "presenterwindow.h"
+#include "textpattern.h"
+#include <memory>
 
-// The editor and the exporter must see the same pixels, including timed
-// masks. A freeze boundary is itself a change, even on a static screen.
+// Existing slide timings are the main result in quiet sections. A cheap
+// scan checks the selected pixels, opening detailed analysis for bursts,
+// confirmed desktop layouts, and independently detected continuous video.
 namespace ASEScreen {
 class Analysis {
+    using Time=MotionPlan::Time;
     const MotionMap::Review& review;
-    AnalysisRegions regions, mapped, geometry;
+    AnalysisRegions regions,mapped,geometry;
+    Time duration_;
+    int delta_;
+    std::vector<Time> baseline_;
+    std::vector<MotionPlan::Range> baseBursts_;
+    size_t baseIndex_=0;
     std::vector<cv::Rect> masks;
     std::vector<bool> active;
-    bool initialized=false;
-    PanelTracker tracker;
-    Detector detector;
-    StreamActivity stream;
-    qint64 nextEvent=0;
+    bool initialized=false,desktop=false,widePane=false,smallPane=false;
+    cv::Rect seedPane,tracked;
     cv::Mat roiMask;
-    bool wideRight=false, desktop=false;
+    Time nextQuick_=0,nextEvent_=0,nextRemember_=0,missingSince_=-1;
+    BurstGate gate;
+    Detector quick;
+    std::unique_ptr<Detector> detail;
+    StreamActivity stream;
+    PresenterWindow presenter;
+    TextPattern previousText;
+    bool stableText=false;
+    bool edgeSeen=false;
     int splitX=0;
-    // A wide, tall edge near a previously selected presenter box. Require
-    // evidence from many rows so a menu or a line of text is not a layout.
     static bool splitEdge(const cv::Mat& image,int x) {
-        if(x<4 || x+4>=image.cols)return false;
+        if(x<5 || x+5>=image.cols)return false;
         int strong=0,n=0;
         for(int y=4;y<image.rows-4;y+=4) {
-            auto a=image.at<cv::Vec3b>(y,x-3),b=image.at<cv::Vec3b>(y,x+3);
+            auto a=image.at<cv::Vec3b>(y,x-4),b=image.at<cv::Vec3b>(y,x+4);
             int d=0;for(int c=0;c<3;++c)d=std::max(d,std::abs(int(a[c])-b[c]));
             strong+=d>=24;++n;
         }
         return n>0 && strong*100>=n*52;
     }
+    static cv::Rect rect(const QRect& r){return {r.x(),r.y(),r.width(),r.height()};}
 public:
-    qint64 insetFrames=0;
-    Analysis(qint64 duration, QSize size, const AnalysisRegions& areas,
-             const MotionMap::Review& edits, qint64 minimum=650000, int delta=16)
-        : review(edits), regions(areas), active(edits.freezes.size(), false),
-          detector(duration, minimum, delta), stream(duration,minimum,delta) { geometry.referenceSize=size; }
-    bool observe(const cv::Mat& image, qint64 t) {
+    qint64 insetFrames=0,baseEvents=0,detailedEvents=0,textSuppressed=0;
+    bool quickEvent=false;
+    Analysis(qint64 duration,QSize size,const AnalysisRegions& areas,
+             const MotionMap::Review& edits,qint64 minimum=650000,int delta=16,
+             std::vector<Time> baseline={})
+        :review(edits),regions(areas),duration_(duration),delta_(delta),
+         baseline_(std::move(baseline)),baseBursts_(baselineBursts(baseline_,duration)),
+         active(edits.freezes.size(),false),gate(duration),quick(duration,minimum,delta),
+         stream(duration,minimum,delta){geometry.referenceSize=size;}
+    bool observe(const cv::Mat& image,qint64 t){
         if(!initialized){
             initialized=true;
             const QSize target(image.cols,image.rows);
             mapped=regions.toFrameSize(target);
-            if(mapped.active()) {
+            if(mapped.active()){
                 roiMask=mapped.inclusionMask(target,QRect(QPoint(0,0),target));
-                if(mapped.exclusions.size()==1 && mapped.includes.size()<=1){
-                    const auto r=mapped.exclusions.front();
-                    const auto left=mapped.includes.isEmpty()?QRect(0,0,r.x(),target.height()):mapped.includes.front();
-                    splitX=r.x();
-                    wideRight=r.right()>=target.width()-4 && r.height()*10>=target.height()*9
-                        && splitX*100>=target.width()*55 && splitX*100<=target.width()*85
-                        && left.left()<=4 && left.height()*10>=target.height()*9
-                        && std::abs(left.right()+1-splitX)<=target.width()/20;
+                if(mapped.exclusions.size()==1&&mapped.includes.size()<=1){
+                    const auto r=mapped.exclusions.front();seedPane=rect(r);
+                    const bool right=r.right()>=target.width()-4 && r.x()*100>=target.width()*55;
+                    const bool left=r.left()<=4 && r.width()*100<=target.width()*45;
+                    const int bound=right?r.x():r.right()+1;
+                    const QRect other=right?QRect(0,0,bound,target.height()):
+                        QRect(bound,0,target.width()-bound,target.height());
+                    const bool same=mapped.includes.isEmpty() ||
+                        (mapped.includes.front().intersected(other).width()*100>=other.width()*95
+                         && mapped.includes.front().height()*100>=target.height()*95);
+                    widePane=(right||left)&&same&&r.height()*10>=target.height()*9
+                        && r.width()*100>=target.width()*15&&r.width()*100<=target.width()*45;
+                    splitX=bound;
+                    smallPane=r.width()*r.height()<=target.width()*target.height()/8
+                        && (mapped.includes.isEmpty()||mapped.includes.front()==QRect(QPoint(0,0),target));
+                    if(widePane||smallPane)presenter.remember(image,seedPane);
+                    if(smallPane)presenter.initialPosition(seedPane);
                 }
             }
-            for(const auto& freeze:review.freezes) {
-                const QRect r=geometry.scaledRect(freeze.rect,target);
-                masks.emplace_back(r.x(),r.y(),r.width(),r.height());
-            }
+            for(const auto& freeze:review.freezes)
+                masks.push_back(rect(geometry.scaledRect(freeze.rect,target)));
         }
         cv::Mat view=image;
-        bool boundary=false;
-        bool manualMask=false;
+        bool boundary=false,manualMask=false;
         if(review.freezeEnabled){
             for(size_t i=0;i<review.freezes.size();++i){
                 const auto range=review.freezes[i].range;
-                const bool enabled=t>=range.start && t<range.end;
+                const bool enabled=t>=range.start&&t<range.end;
                 if(enabled!=active[i]){active[i]=enabled;boundary=true;}
-                if(enabled) {
+                if(enabled){
                     manualMask=true;
                     if(view.data==image.data)view=image.clone();
                     view(masks[i]).setTo(cv::Scalar::all(0));
                 }
             }
         }
-        // User-selected areas are authoritative. For the common two-pane
-        // webinar layout, reopen the screen only when a distinct small inset
-        // appears inside the former speaker pane and its full-height edge
-        // has disappeared. Arbitrary custom masks never expand.
-        Panel p;
-        if(review.automatic && !manualMask && (!mapped.active() || wideRight))
-            p=tracker.observe(image.data,image.step[0],image.cols,image.rows,t);
-        if(wideRight && !manualMask && review.automatic){
-            const bool edge=splitEdge(image,splitX);
-            if(edge)desktop=false;
-            else if(p.width && p.x>=splitX && p.height<image.rows/2)desktop=true;
+        if((widePane||smallPane)&&!manualMask){
+            const bool before=desktop;
+            if(widePane){
+                bool edge=false;
+                for(int offset=-6;offset<=6;offset+=3)edge=edge||splitEdge(image,splitX+offset);
+                if(edge&&presenter.resembles(image,seedPane,.48)){
+                    edgeSeen=true;missingSince_=-1;desktop=false;tracked={};presenter.clearPosition();
+                    if(t>=nextRemember_){presenter.remember(image,seedPane);nextRemember_=t+500000;}
+                }else if(edgeSeen || desktop){
+                    if(missingSince_<0)missingSince_=t;
+                    if(t-missingSince_>=200000 && (!edge||desktop)){
+                        tracked=presenter.locate(image,t);
+                        // A located inset confirms the new layout. When the
+                        // old full-height pane has genuinely disappeared,
+                        // reopen the desktop even if the camera is absent.
+                        if(tracked.area()||(!edge&&t-missingSince_>=700000))
+                            desktop=true;
+                    }
+                }
+            }else{
+                tracked=presenter.locate(image,t);
+                desktop=true; // old small rectangle may now contain useful content
+            }
+            if(before!=desktop){boundary=true;stableText=false;previousText=TextPattern{};}
         }
-        if(mapped.active() && !desktop) {
+        if(mapped.active()&&!desktop){
             if(view.data==image.data)view=image.clone();
             view.setTo(cv::Scalar::all(0),roiMask==0);
-        } else if(p.width) {
+        }else if(tracked.area()&&!manualMask){
             if(view.data==image.data)view=image.clone();
-            view(cv::Rect(p.x,p.y,p.width,p.height)).setTo(cv::Scalar::all(0));
-            ++insetFrames;
+            const auto r=tracked&cv::Rect(0,0,view.cols,view.rows);
+            if(r.area()){view(r).setTo(cv::Scalar::all(0));++insetFrames;}
         }
-        stream.observe(view.data,view.step[0],view.cols,view.rows,t);
-        // Keep isolated changes immediately. During rapid screen interactions
-        // use the newest meaningful state at intervals of at least 0.3 s.
-        // Continuous video is separately kept at its original frame rate.
-        if(!boundary && t<nextEvent)return false;
-        const bool changed=detector.observe(view.data,view.step[0],view.cols,view.rows,t);
-        if(changed || boundary)nextEvent=t+300000;
-        return changed || boundary;
+        bool baseDue=false;
+        while(baseIndex_<baseline_.size()&&baseline_[baseIndex_]<=t){
+            baseDue=true;++baseIndex_;
+        }
+        const bool cheapDue=t>=nextQuick_||boundary;
+        quickEvent=false;
+        if(cheapDue){
+            cv::Mat reduced;
+            cv::resize(view,reduced,cv::Size(std::min(view.cols,320),std::min(view.rows,180)),0,0,cv::INTER_AREA);
+            quickEvent=quick.observe(reduced.data,reduced.step[0],reduced.cols,reduced.rows,t);
+            nextQuick_=t+150000;
+        }
+        // Only compare text on the slide layout, on actual change candidates.
+        // Never let an unchanged title/subtitle suppress a playing video.
+        TextPattern pattern;
+        bool patternChecked=false,textChange=false;
+        if(!desktop && mapped.active() && !manualMask && (quickEvent||baseDue||boundary)){
+            pattern=TextPattern::from(view);patternChecked=true;
+            stableText=previousText.same(pattern);
+            // Compare against the last *retained* text. Updating the anchor
+            // on a rejected change would hide a later real slide transition.
+            textChange=previousText.valid()&&pattern.valid()&&!stableText;
+            if(stableText){
+                if(baseDue||quickEvent)++textSuppressed;
+                baseDue=false;quickEvent=false;
+            }
+        }else if(desktop||manualMask)stableText=false;
+        if(quickEvent&&t>0)gate.event(t);
+        const bool inspect=baseline_.empty()||desktop||manualMask||
+            gate.active(t)||inside(baseBursts_,t);
+        bool changed=false;
+        if(inspect){
+            if(!detail) {
+                detail=std::make_unique<Detector>(duration_,650000,delta_);
+                nextEvent_=t;
+            }
+            if(boundary||t>=nextEvent_){
+                changed=detail->observe(view.data,view.step[0],view.cols,view.rows,t);
+                if(changed||boundary)nextEvent_=t+300000;
+                if(stableText)changed=false;
+            }
+        }else detail.reset();
+        stream.observe(view.data,view.step[0],view.cols,view.rows,t,stableText);
+        if(baseDue)++baseEvents;
+        if(changed||textChange)++detailedEvents;
+        const bool kept=baseDue||changed||boundary||textChange||t==0;
+        if(kept && patternChecked)previousText=pattern;
+        return kept;
     }
-    std::vector<MotionPlan::Range> finish() { return stream.finish(); }
+    std::vector<MotionPlan::Range> finish(){return stream.finish();}
+    bool refineAt(Time t)const{return inside(gate.ranges(),t)||inside(baseBursts_,t);}
 };
 }

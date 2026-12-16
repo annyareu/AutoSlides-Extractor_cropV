@@ -20,7 +20,7 @@ class StreamActivity {
     }
 public:
     explicit StreamActivity(Time duration,Time minimum=650000,int tolerance=16):duration_(duration),minimum_(minimum),tolerance_(tolerance){}
-    void observe(const unsigned char* bgr,std::size_t stride,int w,int h,Time t) {
+    void observe(const unsigned char* bgr,std::size_t stride,int w,int h,Time t,bool ignoreDense=false) {
         const int sx=std::max(1,w/240),sy=std::max(1,h/135);
         const int nx=(w+sx-1)/sx,ny=(h+sy-1)/sy;
         const auto n=std::size_t(nx)*ny*3;
@@ -41,7 +41,7 @@ public:
             if(cellChange*5>=cellCount)++activeCells;
         }
         // A cursor or small caret cannot satisfy either spatial requirement.
-        bool dense=valid && changed*100>=nx*ny*6 && activeCells*100>=((nx+7)/8)*((ny+7)/8)*14;
+        bool dense=!ignoreDense && valid && changed*100>=nx*ny*6 && activeCells*100>=((nx+7)/8)*((ny+7)/8)*14;
         if(start_>=0 && t-last_>180000)close();
         if(dense){
             if(start_<0)start_=lastFrame_;

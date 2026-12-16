@@ -7,7 +7,7 @@
 namespace CapturePlan {
 using MotionPlan::Range;
 using MotionPlan::Time;
-struct Observation { Time pts; bool changed; };
+struct Observation { Time pts; bool changed; bool quick=false; };
 struct Frame { Time source, output; };
 inline Time length(const std::vector<Range>& keep) {
     Time result=0;

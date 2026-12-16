@@ -21,7 +21,7 @@
 #   PKG_CONFIG_PATH   - Paths to .pc files for pkg-config
 
 cmake_minimum_required(VERSION 3.16)
-project(AutoSlidesExtractor VERSION 2.3.0 LANGUAGES CXX)
+project(AutoSlidesExtractor VERSION 2.3.1 LANGUAGES CXX)
 
 # Enable resource compiler on Windows
 if(WIN32)
@@ -716,6 +716,9 @@ if(AUTOSLIDES_REGION_TESTS)
     target_link_libraries(AutoSlidesGuiTests PRIVATE AutoSlidesDesktopObjects)
     set_target_properties(AutoSlidesGuiTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
     add_test(NAME desktop_gui_geometry COMMAND AutoSlidesGuiTests)
+    add_executable(AutoSlidesHybridVisualTests tests/hybrid_visual_test.cpp)
+    target_link_libraries(AutoSlidesHybridVisualTests PRIVATE AutoSlidesDesktopObjects)
+    add_test(NAME hybrid_visual COMMAND AutoSlidesHybridVisualTests)
     set_tests_properties(desktop_gui_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     qt6_add_executable(AutoSlidesDuplicateTests tests/duplicate_order_test.cpp)
     target_link_libraries(AutoSlidesDuplicateTests PRIVATE AutoSlidesDesktopObjects)
@@ -737,7 +740,7 @@ if(AUTOSLIDES_REGION_TESTS)
     target_include_directories(AutoSlides_trashmanager PRIVATE src)
     target_link_libraries(AutoSlides_trashmanager PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME trashmanager COMMAND AutoSlides_trashmanager)
-    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks streamactivity)
+    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks streamactivity hybridcapture)
         add_executable(AutoSlides_${test} tests/${test}_test.cpp)
         target_include_directories(AutoSlides_${test} PRIVATE src)
         target_compile_features(AutoSlides_${test} PRIVATE cxx_std_17)

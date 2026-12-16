@@ -88,7 +88,7 @@ void SettingsDialog::setupUI()
     exportIni->setToolTip(UILanguage::text("Save a copy of the active INI file. Apply dialog changes first."));
     fileRow->addWidget(fileButton, 0, Qt::AlignTop);
     auto* settingsPath = new QLabel(QString("%1 · %2").arg(
-        SettingsStore::modeName(), QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
+        UILanguage::text(SettingsStore::modeName()), QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
     settingsPath->setTextFormat(Qt::PlainText);
     settingsPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     settingsPath->setWordWrap(true);

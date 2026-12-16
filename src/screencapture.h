@@ -3,6 +3,7 @@
 #include "motionmap.h"
 #include "screenanalysis.h"
 #include "hardwaredecoder.h"
+#include "timelinemetadata.h"
 
 // Plan against decoded source frames, independently of slide extraction,
 // deduplication, ML and manual deletion of JPEGs. The second pass uses the
@@ -17,7 +18,7 @@ struct ScreenCapture {
     qint64 duration=0;
     bool trimmed=false, stopped=false;
     qint64 insetFrames=0;
-    qint64 copiedFrames=0;
+    qint64 copiedFrames=0,baseEvents=0,detailedEvents=0,textSuppressed=0;
     double fps=0;
 
     template<class Progress>
@@ -46,14 +47,34 @@ struct ScreenCapture {
         if(keep.empty()) throw std::runtime_error("No video selected");
         trimmed=CapturePlan::length(keep)!=duration;
         std::vector<CapturePlan::Observation> observed;
-        ASEScreen::Analysis analysis(duration,size,regions,review);
+        // The unchanged extraction pass has already located the slides.
+        // Use its immutable timing events, independent of later JPEG deletion,
+        // crop, deduplication and review. Their clock is the source clock.
+        TimelineData slides;
+        std::vector<Time> baseline;
+        if(TimelineMetadata::load(folder,slides)){
+            for(const auto& e:slides.events){
+                const double relative=e.changeAt-slides.sourceStartTime;
+                if(std::isfinite(relative)&&relative>=-.000001&&relative<double(duration)/1000000.)
+                    baseline.push_back(std::max<Time>(0,std::llround(relative*1000000)));
+            }
+            std::sort(baseline.begin(),baseline.end());
+            baseline.erase(std::unique(baseline.begin(),baseline.end()),baseline.end());
+        }
+        ASEScreen::Analysis analysis(duration,size,regions,review,650000,16,std::move(baseline));
         bool ok=decoder.scanMotionFrames([&](const cv::Mat& image,qint64 t){
             if(progress && !progress(.32*double(t)/duration)){stopped=true;return false;}
-            observed.push_back({t,analysis.observe(image,t)});
+            const bool changed=analysis.observe(image,t);
+            observed.push_back({t,changed,analysis.quickEvent});
             return true;
         },960);
         if(!ok) throw std::runtime_error(decoder.getLastError());
         insetFrames=analysis.insetFrames;
+        baseEvents=analysis.baseEvents;detailedEvents=analysis.detailedEvents;textSuppressed=analysis.textSuppressed;
+        // A burst can only be recognized after several changes. Preserve its
+        // earlier cheap observations retrospectively; never shift its start
+        // to the moment the rule was satisfied.
+        for(auto& o:observed)if(o.quick&&analysis.refineAt(o.pts))o.changed=true;
         if(review.automatic){streams=analysis.finish();live=streams;}
         else live=review.motion;
         frames=CapturePlan::select(observed,keep,live,Time(repeatSeconds)*1000000);
@@ -104,7 +125,7 @@ struct ScreenCapture {
             {"streamIntervals",MotionMap::Detail::encodeRanges(streams)},
             {"copiedIntervals",MotionMap::Detail::encodeRanges(copied)},
             {"copiedFrames",copiedFrames},{"encodedFrames",total-copiedFrames},
-            {"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",total},
+            {"baseEvents",baseEvents},{"detailedEvents",detailedEvents},{"textSuppressed",textSuppressed},{"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",total},
             {"origin",review.automatic?"automatic":"editor"}});
     }
 };
