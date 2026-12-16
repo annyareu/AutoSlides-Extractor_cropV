@@ -3,8 +3,10 @@
 #include "editorpreview.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
+#include <QFontMetrics>
 #include <QIcon>
 #include <QLabel>
 #include <QPushButton>
@@ -71,8 +73,15 @@ struct Widgets {
         playbackRow->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(controlPanel);
         play = button(playbackRow, UILanguage::text("Play"));
+        play->setToolTip(UILanguage::text("Play / pause (Space)"));
+        // Marker navigation belongs to the edit toolbar below, not here.
         back = button(playbackRow, QStringLiteral("◀"));
         forward = button(playbackRow, QStringLiteral("▶"));
+        back->setAccessibleName(UILanguage::text("Previous keyframe (Left)"));
+        forward->setAccessibleName(UILanguage::text("Next keyframe (Right)"));
+        back->setMaximumWidth(38); forward->setMaximumWidth(38);
+        play->setMinimumWidth(std::max(play->sizeHint().width(),
+            QFontMetrics(play->font()).horizontalAdvance(UILanguage::text("Pause"))+24));
         back->setToolTip(UILanguage::text("Previous keyframe (Left)"));
         forward->setToolTip(UILanguage::text("Next keyframe (Right)"));
         playbackRow->addStretch();
@@ -80,15 +89,20 @@ struct Widgets {
         timeLabel->setObjectName("sourcePlayhead");
         timeLabel->setToolTip(UILanguage::text("Playhead on the source timeline"));
         playbackRow->addWidget(timeLabel);
-        auto* movingInstructions = new QLabel(UILanguage::text("M sets a marker. Double-click a fragment to cut or restore it."), &dialog);
+        auto* movingInstructions = new QLabel(UILanguage::text("Space: play / pause · Wheel: zoom"), &dialog);
         movingInstructions->setWordWrap(true);
         auto* zoomRow = new QHBoxLayout;
         layout->addLayout(zoomRow);
         zoomRow->addWidget(movingInstructions, 1);
+        // The ruler below labels the visible times as well. This label can
+        // wrap rather than making the entire dialog wider on a deep zoom.
         visibleTimes = new QLabel(&dialog);
-        zoomRow->addWidget(visibleTimes);
+        visibleTimes->setWordWrap(true);
+        visibleTimes->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        zoomRow->addWidget(visibleTimes, 1);
         zoomRow->addWidget(new QLabel(UILanguage::text("Zoom"), &dialog));
         auto* zoomOut=button(zoomRow,QStringLiteral("−"));
+        zoomOut->setMaximumWidth(40); zoomOut->setToolTip(UILanguage::text("Zoom out"));
         zoom = new QSlider(Qt::Horizontal,&dialog);
         zoom->setAccessibleName(UILanguage::text("Zoom"));
         zoom->setToolTip(UILanguage::text("Zoom the timeline around the current position. Use the mouse wheel over the timeline to zoom around the pointer."));
@@ -100,6 +114,7 @@ struct Widgets {
         zoom->setRange(0,int(spans.size())-1);
         zoomRow->addWidget(zoom);
         auto* zoomIn=button(zoomRow,QStringLiteral("+"));
+        zoomIn->setMaximumWidth(40); zoomIn->setToolTip(UILanguage::text("Zoom in"));
         QObject::connect(zoomOut,&QPushButton::clicked,&dialog,[slider=zoom]{slider->setValue(slider->value()-1);});
         QObject::connect(zoomIn,&QPushButton::clicked,&dialog,[slider=zoom]{slider->setValue(slider->value()+1);});
         pan = new QScrollBar(Qt::Horizontal, &dialog);
@@ -116,6 +131,7 @@ struct Widgets {
         trackLayout->addLayout(cutHeader);
         cutHeader->addWidget(new QLabel(UILanguage::text("<b>Final video</b>"), &dialog));
         cutStatus = new QLabel(&dialog);
+        cutStatus->setWordWrap(true);
         cutHeader->addWidget(cutStatus, 1);
         importMarks = button(cutHeader, UILanguage::text("Import…"));
         saveMarks = button(cutHeader, UILanguage::text("Save marks to file…"));
@@ -126,20 +142,25 @@ struct Widgets {
         cutTrack->setAccessibleName(UILanguage::text("Final video timeline"));
         cutTrack->points=&review.editMarkers;
         cutTrack->setToolTip(UILanguage::text("Click to select. Double-click to cut or restore. Drag a marker to move it."));
+        // Keep the entire selected time range readable, even after wheel zoom.
+        // Its width must not stretch the row of editing buttons.
+        selectionLabel =new QLabel(&dialog);
+        selectionLabel->setWordWrap(true);
+        selectionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         trackLayout->addWidget(cutTrack);
         auto* markerRow = new QHBoxLayout;
         trackLayout->addLayout(markerRow);
-        previous = button(markerRow, QStringLiteral("◀"));
+        previous = button(markerRow, UILanguage::text("Previous mark"));
         previous->setAccessibleName(UILanguage::text("Previous mark"));
-        next = button(markerRow, QStringLiteral("▶"));
+        next = button(markerRow, UILanguage::text("Next mark"));
         next->setAccessibleName(UILanguage::text("Next mark"));
-        previous->setMaximumWidth(38); next->setMaximumWidth(38);
         previous->setToolTip(UILanguage::text("Previous marker (Shift+Tab)"));
         next->setToolTip(UILanguage::text("Next marker (Tab)"));
         addMarker =button(markerRow, UILanguage::text("Add marker (M)"));
         deleteMarker =button(markerRow, UILanguage::text("Delete marker (Del)"));
-        selectionLabel =new QLabel(&dialog);
-        markerRow->addWidget(selectionLabel,1);
+        addMarker->setToolTip(UILanguage::text("Add a marker at the current position (M)"));
+        deleteMarker->setToolTip(UILanguage::text("Delete the selected marker (Delete)"));
+        markerRow->addStretch(1);
         fragmentAction =button(markerRow,UILanguage::text("Cut fragment (D)"));
         QPixmap scissors(20,20);scissors.fill(Qt::transparent);
         {
@@ -150,26 +171,30 @@ struct Widgets {
         }
         fragmentAction->setIcon(QIcon(scissors));
         markerHelp =button(markerRow,UILanguage::text("Keys (F1)"));
+        trackLayout->addWidget(selectionLabel);
     
         auto* motionHeader = new QHBoxLayout;
         trackLayout->addLayout(motionHeader);
         motionHeader->addWidget(new QLabel(UILanguage::text("<b>Original motion</b>"), &dialog));
         motionStatus = new QLabel(&dialog);
+        motionStatus->setWordWrap(true);
         motionHeader->addWidget(motionStatus, 1);
+        auto* motionDetails=button(motionHeader,UILanguage::text("Adjust motion…"));
+        auto* motionOptions = new QWidget(tracks);
+        auto* motionOptionsRow = new QHBoxLayout(motionOptions);
+        motionOptionsRow->setContentsMargins(0,0,0,0);
+        trackLayout->addWidget(motionOptions);
         motionMode = new QComboBox(&dialog);
         motionMode->addItems({UILanguage::text("Automatic"), UILanguage::text("Use marked ranges")});
         motionMode->setAccessibleName(UILanguage::text("Original motion selection"));
         motionMode->setToolTip(UILanguage::text("Marked ranges retain the original motion. Elsewhere, only detected screen changes are shown."));
-        motionHeader->addWidget(motionMode);
-        scan = button(motionHeader, UILanguage::text("Find motion"));
-        motionActions = button(motionHeader, UILanguage::text("Ranges"));
+        motionOptionsRow->addWidget(motionMode,1);
+        scan = button(motionOptionsRow, UILanguage::text("Find motion"));
+        motionActions = button(motionOptionsRow, UILanguage::text("Ranges"));
         motionActions->setAccessibleName(UILanguage::text("Original motion range actions"));
-        auto* motionDetails=button(motionHeader,UILanguage::text("Adjust motion…"));
-        motionMode->hide();scan->hide();motionActions->hide();
-        QObject::connect(motionDetails,&QPushButton::clicked,&dialog,[mode=motionMode, find=scan, ranges=motionActions]{
-            const bool show=!mode->isVisible();
-            mode->setVisible(show);find->setVisible(show);ranges->setVisible(show);
-        });
+        motionOptions->hide();
+        motionDetails->setCheckable(true);
+        QObject::connect(motionDetails,&QPushButton::toggled,motionOptions,&QWidget::setVisible);
         motionTrack = new Timeline(review.motion, duration, QColor("#3e7ec9"), &dialog);
         motionTrack->setAccessibleName(UILanguage::text("Original motion timeline"));
         trackLayout->addWidget(motionTrack);
@@ -178,14 +203,18 @@ struct Widgets {
         auto* freezeRow = new QHBoxLayout(freezePanel);
         freezeRow->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(freezePanel);
+        freezeAdd = button(freezeRow, UILanguage::text("Freeze selected fragment…"));
+        freezeAdd->setToolTip(UILanguage::text("Select a fragment on the final video timeline, then draw the area to freeze."));
         freezeEnabled = new QCheckBox(UILanguage::text("Freeze selected areas"), &dialog);
         freezeEnabled->setToolTip(UILanguage::text("Hold the selected part of the picture from the start of its interval. Audio keeps playing."));
         freezeRow->addWidget(freezeEnabled);
         freezeList = new QComboBox(&dialog);
         freezeList->setAccessibleName(UILanguage::text("Frozen area time intervals"));
+        freezeList->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        freezeList->setMinimumContentsLength(18);
         freezeRow->addWidget(freezeList, 1);
-        freezeAdd = button(freezeRow, UILanguage::text("Freeze selected fragment…"));
         freezeActions = button(freezeRow, UILanguage::text("Area actions"));
+        freezeRow->addStretch();
     
         drawingPanel = new QWidget(&dialog);
         auto* drawingRow = new QHBoxLayout(drawingPanel);

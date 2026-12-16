@@ -3,49 +3,23 @@
 #include "editsegments.h"
 #include "uilanguage.h"
 #include <QWidget>
-#include <QApplication>
-#include <QDialog>
-#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
 #include <QPolygon>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 
 namespace Editor {
-// Tab is normally consumed by Qt focus traversal. Here it navigates markers,
-// as in the reference editor; leave nested dialogs and text fields untouched.
-class MarkerNavigation final : public QObject {
-public:
-    MarkerNavigation(QDialog* dialog,std::function<void()> previous,std::function<void()> next,std::function<void()> play)
-        : QObject(dialog),dialog_(dialog),prev_(std::move(previous)),next_(std::move(next)),play_(std::move(play)) {
-        qApp->installEventFilter(this);
-    }
-    ~MarkerNavigation() override { qApp->removeEventFilter(this); }
-protected:
-    bool eventFilter(QObject* object,QEvent* event) override {
-        if(event->type()!=QEvent::KeyPress || QApplication::activeModalWidget()!=dialog_)return false;
-        auto* widget=qobject_cast<QWidget*>(object);
-        if(!widget || widget->window()!=dialog_)return false;
-        auto* key=static_cast<QKeyEvent*>(event);
-        if(key->key()==Qt::Key_Space && key->modifiers()==Qt::NoModifier){if(!key->isAutoRepeat())play_();return true;}
-        if(key->key()==Qt::Key_Backtab || (key->key()==Qt::Key_Tab && key->modifiers()==Qt::ShiftModifier)){prev_();return true;}
-        if(key->key()==Qt::Key_Tab && key->modifiers()==Qt::NoModifier){next_();return true;}
-        return false;
-    }
-private:
-    QDialog* dialog_;
-    std::function<void()> prev_,next_,play_;
-};
-
 class Timeline final : public QWidget {
 public:
     Timeline(std::vector<Range>& marks, Time duration, QColor color, QWidget* parent)
         : QWidget(parent), marks_(marks), duration_(duration), color_(color)
     {
         setMinimumHeight(38);
+        setMouseTracking(true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setToolTip(UILanguage::text("Click to seek or select. Drag to add a range or move its edges."));
     }
@@ -103,7 +77,7 @@ public:
     }
 
     int selected() const { return selected_; }
-    void setWindow(Time first, Time last) { window_ = {first, last}; if(points)setMinimumHeight(57); update(); }
+    void setWindow(Time first, Time last) { window_ = {first, last}; if(points)setMinimumHeight(std::max(57,44+fontMetrics().height())); update(); }
     void position(Time time) { position_ = time; update(); }
     void select(int mark) { selected_ = mark; update(); }
 
@@ -112,6 +86,9 @@ public:
         colored_ = std::move(colored);
         showMarks_ = showMarks;
         if (!showMarks) selected_ = -1;
+        if (!points) setToolTip(UILanguage::text(showMarks
+            ? "Click to seek or select. Drag to add a range or move its edges."
+            : "Automatic motion detection: blue ranges are informational. Use Adjust motion to make manual changes."));
         update();
     }
 
@@ -189,12 +166,13 @@ protected:
         if (points) {
             for(auto t:boundaries()) {
                 const bool selected=picked && *picked==t;
+                if(selected && dragTarget_) t=*dragTarget_;
                 paint.setPen(QPen(selected ? QColor("#ffcf72") : QColor("#eeeeee"),selected?3:2));
                 paint.drawLine(x(t),5,x(t),32);
                 paint.setBrush(selected ? QColor("#ffcf72") : QColor("#eeeeee"));
                 paint.drawPolygon(QPolygon({QPoint(x(t)-4,3),QPoint(x(t)+4,3),QPoint(x(t),9)}));
             }
-            if(chosen) {
+            if(chosen && !rectangle(*chosen).isEmpty()) {
                 paint.setPen(QPen(QColor("#ffc46b"),2));
                 paint.setBrush(Qt::NoBrush);
                 paint.drawRect(rectangle(*chosen).adjusted(0,-2,0,2));
@@ -205,10 +183,10 @@ protected:
                 paint.setPen(QPen(i == selected_ ? QColor("#ffc46b") : palette().text().color(), 2));
                 paint.drawLine(x(range.start), 7, x(range.start), 31);
                 paint.drawLine(x(range.end), 7, x(range.end), 31);
-                if (i == selected_) paint.drawRect(rectangle(range).adjusted(0, -2, 0, 2));
+                if (i == selected_ && !rectangle(range).isEmpty()) paint.drawRect(rectangle(range).adjusted(0, -2, 0, 2));
             }
         }
-        if (dragging_) {
+        if (dragging_ && !rectangle(*dragging_).isEmpty()) {
             paint.setBrush(Qt::NoBrush);
             paint.fillRect(rectangle(*dragging_), QColor(255, 195, 106, 95));
             paint.setPen(QPen(QColor("#ffc46b"), 2));
@@ -220,13 +198,15 @@ protected:
         paint.setPen(QPen(Qt::white, 2));
         paint.drawLine(cursor, 3, cursor, 35);
         if(points) {
-            paint.setPen(palette().text().color());
-            const int count=std::max(2,width()/170);
-            for(int i=0;i<=count;++i) {
-                const Time t=window_.start + (window_.end-window_.start)*i/count;
-                const int px=x(t);paint.drawLine(px,36,px,41);
-                const auto label=stamp(t);const int len=paint.fontMetrics().horizontalAdvance(label);
-                paint.drawText(std::clamp(px-len/2,0,std::max(0,width()-len)),54,label);
+            paintRuler(paint);
+            if (dragTarget_) {
+                const auto label=axisStamp(*dragTarget_);
+                const int len=paint.fontMetrics().horizontalAdvance(label)+10;
+                const int left=std::clamp(x(*dragTarget_)-len/2, 0, std::max(0,width()-len));
+                const QRect area(left,9,len,20);
+                paint.fillRect(area,QColor("#171717"));
+                paint.setPen(QColor("#ffcf72"));
+                paint.drawText(area,Qt::AlignCenter,label);
             }
         }
     }
@@ -235,6 +215,8 @@ protected:
     {
         if (event->button() != Qt::LeftButton) return;
         if (activated) activated();
+        dragTarget_.reset();
+        dragging_.reset();
         pressedX_ = qRound(event->position().x());
         origin_ = time(pressedX_);
         if(points) {
@@ -265,7 +247,21 @@ protected:
 
     void mouseMoveEvent(QMouseEvent* event) override
     {
-        if (!(event->buttons() & Qt::LeftButton)) return;
+        if (!(event->buttons() & Qt::LeftButton)) {
+            const int px=qRound(event->position().x());
+            bool edge=false;
+            if(points) {
+                for (auto t:boundaries()) {
+                    if (t>0 && t<duration_ && std::abs(px-x(t))<7) {edge=true;break;}
+                }
+            } else if (showMarks_) {
+                for (auto range:marks_) {
+                    if (std::abs(px-x(range.start))<6 || std::abs(px-x(range.end))<6) {edge=true;break;}
+                }
+            }
+            setCursor(edge ? Qt::SplitHCursor : Qt::ArrowCursor);
+            return;
+        }
         // Automatic detection results are an informational overlay. A drag
         // must never silently switch the video to a manual motion map.
         if (!points && !showMarks_) return;
@@ -277,6 +273,7 @@ protected:
             auto b=boundaries(); auto i=std::find(b.begin(),b.end(),*picked);
             if(i!=b.end() && i!=b.begin() && std::next(i)!=b.end()) {
                 const auto t=std::clamp(target,*std::prev(i)+1,*std::next(i)-1);
+                dragTarget_=t;
                 range={std::min(t,*picked),std::max(t,*picked)};
             }
         } else if (edge_ && selected_ >= 0) {
@@ -316,7 +313,7 @@ protected:
                 }
                 changed();
             } else seek(picked.value_or(origin_));
-            dragging_.reset();update();return;
+            dragging_.reset();dragTarget_.reset();update();return;
         }
         if (dragging_ && dragging_->end > dragging_->start) {
             const auto range = *dragging_;
@@ -374,7 +371,67 @@ private:
 
     QRect rectangle(Range range) const
     {
-        return QRect(x(range.start), 9, std::max(1, x(range.end) - x(range.start)), 20);
+        const auto first=std::max(range.start,window_.start);
+        const auto last=std::min(range.end,window_.end);
+        if(first>=last)return {};
+        return QRect(x(first), 9, std::max(1, x(last) - x(first)), 20);
+    }
+
+    // Aligned time ticks, with enough spacing to avoid repeated or overlapping
+    // millisecond labels. The deepest zoom also shows sub-millisecond offsets
+    // for the marker itself; this does not change the source frame rate.
+    QString axisStamp(Time t) const {
+        auto label=stamp(t);
+        if(window_.end-window_.start<10000)
+            label+=QString("%1").arg(qlonglong(t%1000),3,10,QChar('0'));
+        return label;
+    }
+
+    void paintRuler(QPainter& paint) const {
+        const auto span=window_.end-window_.start;
+        if(span<=0)return;
+        const auto fm=paint.fontMetrics();
+        const int labelWidth=std::max(fm.horizontalAdvance(axisStamp(window_.start)),
+                                      fm.horizontalAdvance(axisStamp(window_.end)));
+        const int minSpacing=labelWidth+12;
+        const auto slots=std::max(1,(width()-12)/std::max(1,minSpacing));
+        const Time target=std::max<Time>(1,span/slots);
+        Time power=1;
+        while(power<=target/10)power*=10;
+        Time step=power;
+        if(target>power)step=2*power;
+        if(target>step)step=5*power;
+        if(target>step && power<=std::numeric_limits<Time>::max()/10)step=10*power;
+        // Window width is always at least 1 ms except on sub-ms sources.
+        // On the deepest zoom the labels are in microseconds, so every label
+        // still represents a distinct time.
+        if(span>=10000)step=std::max<Time>(1000,step);
+        const int baseline=41+fm.ascent();
+        paint.setPen(palette().text().color());
+        int occupied=-10;
+        const int rightStart=width()-fm.horizontalAdvance(axisStamp(window_.end));
+        auto tick=[&](Time t,bool final) {
+            const int px=x(t);paint.drawLine(px,36,px,41);
+            const auto label=axisStamp(t);
+            const int len=fm.horizontalAdvance(label);
+            const int left=std::clamp(px-len/2,0,std::max(0,width()-len));
+            if(left<occupied+6)return;
+            if(!final && t!=window_.start && left+len+6>=rightStart)return;
+            paint.drawText(left,baseline,label);
+            occupied=left+len;
+        };
+        tick(window_.start,false);
+        const Time rem=window_.start%step;
+        const Time offset=rem ? step-rem : step;
+        if(offset<span) {
+            Time t=window_.start+offset;
+            while(t<window_.end) {
+                tick(t,false);
+                if(step>=window_.end-t)break;
+                t+=step;
+            }
+        }
+        tick(window_.end,true);
     }
 
     std::vector<Range>& marks_;
@@ -389,6 +446,7 @@ private:
     int edge_ = 0;
     bool showMarks_ = true;
     std::optional<Range> dragging_;
+    std::optional<Time> dragTarget_;
 };
 
 }

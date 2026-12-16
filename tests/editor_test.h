@@ -57,6 +57,29 @@ static bool checkVideoEditor(const QString& captureDir)
         CHECK(cut->isVisible() && motion->isVisible() && cut->mapTo(dialog,QPoint()).y()<motion->mapTo(dialog,QPoint()).y());
         CHECK(motionMode->currentIndex()==0);
         CHECK(apply->isEnabled() && add->isVisible() && remove->isVisible());
+        // Pop open the optional motion controls at a compact window size.
+        // Marker buttons and the scissors must still be visible, not clipped
+        // or pushed out by the details panel or selected time readout.
+        const auto initialSize=dialog->size();
+        dialog->resize(760,560);
+        auto contained=[&]{
+            QApplication::processEvents();
+            for(auto* w:dialog->findChildren<QWidget*>()) {
+                if(w->isVisible() && (qobject_cast<QPushButton*>(w)||qobject_cast<QComboBox*>(w)))
+                    if(!dialog->rect().contains(QRect(w->mapTo(dialog,QPoint()),w->size())))return false;
+            }
+            return add->isVisible() && remove->isVisible() && action->isVisible()
+                && apply->isVisible() && cut->width()>500 && dialog->width()<=900;
+        };
+        CHECK(contained());
+        CHECK(add->mapTo(dialog,QPoint()).y()==remove->mapTo(dialog,QPoint()).y());
+        details->click();
+        CHECK(motionMode->isVisible() && contained());
+        CHECK(motionMode->mapTo(dialog,QPoint()).y()>details->mapTo(dialog,QPoint()).y());
+        details->click();
+        CHECK(!motionMode->isVisible() && contained());
+        dialog->resize(initialSize);
+        QApplication::processEvents();
         auto drag=[](QWidget* track,double from,double to) {
             for(auto type:{QEvent::MouseButtonPress,QEvent::MouseMove,QEvent::MouseButtonRelease}) {
                 QPointF pos(6+(track->width()-12)*(type==QEvent::MouseButtonPress?from:to),17);
