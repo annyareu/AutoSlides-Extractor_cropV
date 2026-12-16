@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "pdfmakerdialog.h"
 #include "pdfexporter.h"
 #include "videoexporter.h"
@@ -42,7 +43,7 @@ PdfMakerDialog::PdfMakerDialog(const QString& baseOutputDir,
 
 void PdfMakerDialog::setupUI()
 {
-    setWindowTitle("Slides Export");
+    setWindowTitle(UILanguage::text("Slides Export"));
     resize(900, 800);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
@@ -50,7 +51,7 @@ void PdfMakerDialog::setupUI()
     // Mode switch: PDF | Video
     QHBoxLayout* modeLayout = new QHBoxLayout();
     m_pdfModeButton = new QPushButton("PDF", this);
-    m_videoModeButton = new QPushButton("Video", this);
+    m_videoModeButton = new QPushButton(UILanguage::text("Video"), this);
     m_modeGroup = new QButtonGroup(this);
     m_modeGroup->setExclusive(true);
     int modeId = 0;
@@ -59,12 +60,12 @@ void PdfMakerDialog::setupUI()
         b->setMinimumWidth(140);
         m_modeGroup->addButton(b, modeId++);
     }
-    m_pdfModeButton->setToolTip("Export slides as PDF documents");
-    m_videoModeButton->setToolTip("Rebuild each folder as a small MP4 that follows its timeline, "
-                                  "optionally with the lecture audio");
+    m_pdfModeButton->setToolTip(UILanguage::text("Export slides as PDF documents"));
+    m_videoModeButton->setToolTip(UILanguage::text("Rebuild each folder as a small MP4 that follows its timeline, "
+                                  "optionally with the lecture audio"));
     if (!VideoExporter::isAvailable()) {
         m_videoModeButton->setEnabled(false);
-        m_videoModeButton->setToolTip("This build has no H.264 encoder");
+        m_videoModeButton->setToolTip(UILanguage::text("This build has no H.264 encoder"));
     }
     modeLayout->addStretch();
     modeLayout->addWidget(m_pdfModeButton);
@@ -91,7 +92,7 @@ void PdfMakerDialog::setupUI()
     m_progressBar->setValue(0);
     progressLayout->addWidget(m_progressBar);
 
-    m_openPdfButton = new QPushButton("Open PDF", this);
+    m_openPdfButton = new QPushButton(UILanguage::text("Open PDF"), this);
     m_openPdfButton->setEnabled(false);
     progressLayout->addWidget(m_openPdfButton);
 
@@ -100,21 +101,21 @@ void PdfMakerDialog::setupUI()
     // Button section
     QHBoxLayout* buttonLayout = new QHBoxLayout();
 
-    m_folderSelectionLabel = new QLabel("Selected: 0 folders", this);
+    m_folderSelectionLabel = new QLabel(UILanguage::text("Selected: 0 folders"), this);
     buttonLayout->addWidget(m_folderSelectionLabel);
 
-    m_toggleSelectFoldersButton = new QPushButton("Select All", this);
+    m_toggleSelectFoldersButton = new QPushButton(UILanguage::text("Select All"), this);
     buttonLayout->addWidget(m_toggleSelectFoldersButton);
 
     buttonLayout->addStretch();
 
-    m_refreshButton = new QPushButton("Refresh", this);
+    m_refreshButton = new QPushButton(UILanguage::text("Refresh"), this);
     buttonLayout->addWidget(m_refreshButton);
 
-    m_closeFoldersButton = new QPushButton("Close", this);
+    m_closeFoldersButton = new QPushButton(UILanguage::text("Close"), this);
     buttonLayout->addWidget(m_closeFoldersButton);
 
-    m_makePdfButton = new QPushButton("Make PDF", this);
+    m_makePdfButton = new QPushButton(UILanguage::text("Make PDF"), this);
     buttonLayout->addWidget(m_makePdfButton);
 
     mainLayout->addLayout(buttonLayout);
@@ -159,36 +160,36 @@ QWidget* PdfMakerDialog::createVideoPage()
     // First row (like the PDF page): picture settings on the left, audio mode
     // pinned far right
     QHBoxLayout* videoRow = new QHBoxLayout();
-    m_videoResolutionComboBox = addCombo(videoRow, "Resolution:", nullptr,
-        {{"Original", 0}, {"1080p", 1080}, {"720p", 720}, {"480p", 480}},
-        "Video height. Slides are never scaled up; other aspect ratios are letterboxed.");
-    m_videoQualityComboBox = addCombo(videoRow, "Quality:", nullptr,
+    m_videoResolutionComboBox = addCombo(videoRow, UILanguage::text("Resolution:"), nullptr,
+        {{UILanguage::text("Original"), 0}, {"1080p", 1080}, {"720p", 720}, {"480p", 480}},
+        UILanguage::text("Video height. Slides are never scaled up; other aspect ratios are letterboxed."));
+    m_videoQualityComboBox = addCombo(videoRow, UILanguage::text("Quality:"), nullptr,
         {{"CRF 17", 17}, {"CRF 20", 20}, {"CRF 23", 23}, {"CRF 26", 26}, {"CRF 29", 29}},
-        "H.264 quality. The picture is a tiny part of the file; audio decides the size.");
-    m_videoRepeatComboBox = addCombo(videoRow, "Repeat Frame:", nullptr,
-        {{"Off", 0}, {"Every 30 s", 30}, {"Every 1 min", 60}, {"Every 2 min", 120},
-         {"Every 5 min", 300}, {"Every 10 min", 600}},
-        "Show the current slide again at this interval. Some players show the next frame "
-        "after a seek; repeats keep them close. Off = one frame per slide change (smallest).");
+        UILanguage::text("H.264 quality. The picture is a tiny part of the file; audio decides the size."));
+    m_videoRepeatComboBox = addCombo(videoRow, UILanguage::text("Repeat Frame:"), nullptr,
+        {{UILanguage::text("Off"), 0}, {UILanguage::text("Every 30 s"), 30}, {UILanguage::text("Every 1 min"), 60}, {UILanguage::text("Every 2 min"), 120},
+         {UILanguage::text("Every 5 min"), 300}, {UILanguage::text("Every 10 min"), 600}},
+        UILanguage::text("Show the current slide again at this interval. Some players show the next frame "
+        "after a seek; repeats keep them close. Off = one frame per slide change (smallest)."));
     videoRow->addStretch();
-    m_audioModeComboBox = addCombo(videoRow, "Audio:", nullptr,
-        {{"Copy original (strict)", "copy"}, {"Compress (AAC)", "aac"}, {"Compress (Opus)", "opus"}, {"Copy or AAC fallback", "copy-or-aac"}, {"No audio", "none"}},
-        "Strict Copy keeps the selected original track and fails if it cannot be muxed. Copy or AAC fallback permits 48 kbps mono AAC. "
+    m_audioModeComboBox = addCombo(videoRow, UILanguage::text("Audio:"), nullptr,
+        {{UILanguage::text("Copy original (strict)"), "copy"}, {UILanguage::text("Compress (AAC)"), "aac"}, {UILanguage::text("Compress (Opus)"), "opus"}, {UILanguage::text("Copy or AAC fallback"), "copy-or-aac"}, {UILanguage::text("No audio"), "none"}},
+        UILanguage::text("Strict Copy keeps the selected original track and fails if it cannot be muxed. Copy or AAC fallback permits 48 kbps mono AAC. "
         "AAC plays everywhere. Opus is about a third of the size for the same speech "
         "quality, but Apple's QuickTime Player and Photos may not play it (VLC, IINA, "
-        "browsers, Windows and Android do).");
+        "browsers, Windows and Android do)."));
     if (!VideoExporter::isOpusAvailable()) {
         const int i = m_audioModeComboBox->findData("opus");
         if (auto* model = qobject_cast<QStandardItemModel*>(m_audioModeComboBox->model())) {
             if (QStandardItem* item = model->item(i)) {
                 item->setEnabled(false);
-                item->setToolTip("This build has no Opus encoder");
+                item->setToolTip(UILanguage::text("This build has no Opus encoder"));
             }
         }
     }
     layout->addLayout(videoRow);
-    m_videoSmartCopy = new QCheckBox("Keep marked motion (Smart Copy; original resolution and audio)", page);
-    m_videoSmartCopy->setToolTip("Use the recorded source and saved Motion Review map. Experimental H.264 AVC1 / AAC MP4 only. Unsupported files are rejected, never silently re-encoded.");
+    m_videoSmartCopy = new QCheckBox(UILanguage::text("Keep marked motion (Smart Copy; original resolution and audio)"), page);
+    m_videoSmartCopy->setToolTip(UILanguage::text("Use the recorded source and saved Motion Review map. Experimental H.264 AVC1 / AAC MP4 only. Unsupported files are rejected, never silently re-encoded."));
     layout->addWidget(m_videoSmartCopy);
 
     QFrame* separator = new QFrame(page);
@@ -198,24 +199,24 @@ QWidget* PdfMakerDialog::createVideoPage()
 
     // Second row: compression settings, equal width across the whole line
     QHBoxLayout* audioRow = new QHBoxLayout();
-    m_audioBitrateComboBox = addCombo(audioRow, "Bitrate:", &m_audioBitrateLabel, {},
-        "Audio bitrate; this decides most of the file size. For mono speech, "
-        "AAC: 32–48 kbps; Opus: 12–16 kbps.", 1);
-    m_audioChannelsComboBox = addCombo(audioRow, "Channels:", &m_audioChannelsLabel,
-        {{"Mono", 1}, {"Stereo", 2}}, "Mono halves the bitrate needed for the same quality.", 1);
-    m_audioSampleRateComboBox = addCombo(audioRow, "Sample Rate:", &m_audioSampleRateLabel,
-        {{"Original", 0}, {"48 kHz", 48000}, {"44.1 kHz", 44100}, {"32 kHz", 32000},
-         {"24 kHz", 24000}, {"16 kHz", 16000}},
-        "AAC only. Original keeps the source rate (at most 48 kHz). Lower rates suit low "
-        "bitrates. Opus always runs at 48 kHz and picks its own bandwidth.", 1);
+    m_audioBitrateComboBox = addCombo(audioRow, UILanguage::text("Bitrate:"), &m_audioBitrateLabel, {},
+        UILanguage::text("Audio bitrate; this decides most of the file size. For mono speech, "
+        "AAC: 32–48 kbps; Opus: 12–16 kbps."), 1);
+    m_audioChannelsComboBox = addCombo(audioRow, UILanguage::text("Channels:"), &m_audioChannelsLabel,
+        {{UILanguage::text("Mono"), 1}, {UILanguage::text("Stereo"), 2}}, UILanguage::text("Mono halves the bitrate needed for the same quality."), 1);
+    m_audioSampleRateComboBox = addCombo(audioRow, UILanguage::text("Sample Rate:"), &m_audioSampleRateLabel,
+        {{UILanguage::text("Original"), 0}, {UILanguage::text("48 kHz"), 48000}, {UILanguage::text("44.1 kHz"), 44100}, {UILanguage::text("32 kHz"), 32000},
+         {UILanguage::text("24 kHz"), 24000}, {UILanguage::text("16 kHz"), 16000}},
+        UILanguage::text("AAC only. Original keeps the source rate (at most 48 kHz). Lower rates suit low "
+        "bitrates. Opus always runs at 48 kHz and picks its own bandwidth."), 1);
     layout->addLayout(audioRow);
 
     m_videoTable = new QTableWidget(page);
     m_videoTable->setColumnCount(5);
-    m_videoTable->setHorizontalHeaderLabels({"", "Folder Name", "Count", "Audio Source", ""});
+    m_videoTable->setHorizontalHeaderLabels({"", UILanguage::text("Folder Name"), UILanguage::text("Count"), UILanguage::text("Audio Source"), ""});
     m_videoTable->horizontalHeaderItem(VCOL_AUDIO_SOURCE)->setToolTip(
-        "Original video or audio file for this folder's sound track. Filled in when the "
-        "timeline recorded the source video; folders without one are exported silent.");
+        UILanguage::text("Original video or audio file for this folder's sound track. Filled in when the "
+        "timeline recorded the source video; folders without one are exported silent."));
     m_videoTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_videoTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_videoTable->setAlternatingRowColors(true);
@@ -244,11 +245,11 @@ QWidget* PdfMakerDialog::createPdfPage()
     // First header row: PDF generation controls (left-aligned), output mode pinned far right
     QHBoxLayout* headerLayout = new QHBoxLayout();
 
-    m_reduceFileSizeCheckbox = new QCheckBox("Reduce File Size", this);
+    m_reduceFileSizeCheckbox = new QCheckBox(UILanguage::text("Reduce File Size"), this);
     m_reduceFileSizeCheckbox->setChecked(true);
     headerLayout->addWidget(m_reduceFileSizeCheckbox);
 
-    m_aspectRatioLabel = new QLabel("Aspect Ratio:", this);
+    m_aspectRatioLabel = new QLabel(UILanguage::text("Aspect Ratio:"), this);
     headerLayout->addWidget(m_aspectRatioLabel);
 
     m_aspectRatioComboBox = new QComboBox(this);
@@ -257,14 +258,14 @@ QWidget* PdfMakerDialog::createPdfPage()
     m_aspectRatioComboBox->setCurrentIndex(0);
     headerLayout->addWidget(m_aspectRatioComboBox);
 
-    m_resizeLabel = new QLabel("Resize:", this);
+    m_resizeLabel = new QLabel(UILanguage::text("Resize:"), this);
     headerLayout->addWidget(m_resizeLabel);
 
     m_resizeComboBox = new QComboBox(this);
     headerLayout->addWidget(m_resizeComboBox);
     onAspectRatioChanged(m_aspectRatioComboBox->currentIndex());
 
-    m_qualityLabel = new QLabel("JPEG Quality:", this);
+    m_qualityLabel = new QLabel(UILanguage::text("JPEG Quality:"), this);
     headerLayout->addWidget(m_qualityLabel);
 
     m_jpegQualitySpinBox = new QSpinBox(this);
@@ -275,12 +276,12 @@ QWidget* PdfMakerDialog::createPdfPage()
 
     headerLayout->addStretch();
 
-    QLabel* outputModeLabel = new QLabel("Output:", this);
+    QLabel* outputModeLabel = new QLabel(UILanguage::text("Output:"), this);
     headerLayout->addWidget(outputModeLabel);
 
     m_outputModeComboBox = new QComboBox(this);
-    m_outputModeComboBox->addItem("One Combined PDF", QString("combined"));
-    m_outputModeComboBox->addItem("One PDF per Folder", QString("batch"));
+    m_outputModeComboBox->addItem(UILanguage::text("One Combined PDF"), QString("combined"));
+    m_outputModeComboBox->addItem(UILanguage::text("One PDF per Folder"), QString("batch"));
     m_outputModeComboBox->setCurrentIndex(0);
     headerLayout->addWidget(m_outputModeComboBox);
 
@@ -304,15 +305,15 @@ QWidget* PdfMakerDialog::createPdfPage()
     // Second header row: ordering controls — equal width across the whole line
     QHBoxLayout* orderLayout = new QHBoxLayout();
 
-    m_orderToggleButton = new QPushButton("Order: A-Z", this);
-    m_orderToggleButton->setToolTip("Toggle between A-Z sorting and custom order");
+    m_orderToggleButton = new QPushButton(UILanguage::text("Order: A-Z"), this);
+    m_orderToggleButton->setToolTip(UILanguage::text("Toggle between A-Z sorting and custom order"));
     orderLayout->addWidget(m_orderToggleButton, 1);
 
-    m_moveUpButton = new QPushButton("Move Up", this);
+    m_moveUpButton = new QPushButton(UILanguage::text("Move Up"), this);
     m_moveUpButton->setEnabled(false);
     orderLayout->addWidget(m_moveUpButton, 1);
 
-    m_moveDownButton = new QPushButton("Move Down", this);
+    m_moveDownButton = new QPushButton(UILanguage::text("Move Down"), this);
     m_moveDownButton->setEnabled(false);
     orderLayout->addWidget(m_moveDownButton, 1);
 
@@ -321,7 +322,7 @@ QWidget* PdfMakerDialog::createPdfPage()
     // Folder table
     m_folderTable = new QTableWidget(this);
     m_folderTable->setColumnCount(4);
-    m_folderTable->setHorizontalHeaderLabels({"", "Folder Name", "Count", "Drag"});
+    m_folderTable->setHorizontalHeaderLabels({"", UILanguage::text("Folder Name"), UILanguage::text("Count"), UILanguage::text("Drag")});
     m_folderTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_folderTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_folderTable->setAlternatingRowColors(true);
@@ -448,7 +449,7 @@ void PdfMakerDialog::populateFolderTable()
         QTableWidgetItem* handleItem = new QTableWidgetItem("::::");
         handleItem->setTextAlignment(Qt::AlignCenter);
         handleItem->setFlags(Qt::ItemIsEnabled);
-        handleItem->setToolTip("Select row and use Move Up/Down buttons to reorder");
+        handleItem->setToolTip(UILanguage::text("Select row and use Move Up/Down buttons to reorder"));
         m_folderTable->setItem(row, COL_HANDLE, handleItem);
     }
 
@@ -507,7 +508,7 @@ void PdfMakerDialog::updateFolderSelectionLabel()
 {
     const QTableWidget* table = currentTable();
     const int n = getCheckedFolderPaths(table).count();
-    m_folderSelectionLabel->setText(QString("Selected: %1 folders").arg(n));
+    m_folderSelectionLabel->setText(UILanguage::text("Selected: %1 folders").arg(n));
 
     int selectable = 0;
     for (int i = 0; i < table->rowCount(); ++i) {
@@ -517,14 +518,14 @@ void PdfMakerDialog::updateFolderSelectionLabel()
         }
     }
     const bool allChecked = (selectable > 0 && n == selectable);
-    m_toggleSelectFoldersButton->setText(allChecked ? "Deselect All" : "Select All");
+    m_toggleSelectFoldersButton->setText(allChecked ? UILanguage::text("Deselect All") : UILanguage::text("Select All"));
 }
 
 void PdfMakerDialog::updateOrderButton()
 {
     m_orderToggleButton->setText(m_customOrder
-        ? "Order: Custom (Drag to Reorder)"
-        : "Order: A-Z");
+        ? UILanguage::text("Order: Custom (Drag to Reorder)")
+        : UILanguage::text("Order: A-Z"));
 
     const int currentRow = m_folderTable->currentRow();
     const int rowCount = m_folderTable->rowCount();
@@ -595,7 +596,7 @@ void PdfMakerDialog::onAspectRatioChanged(int index)
 
     QSignalBlocker blocker(m_resizeComboBox);
     m_resizeComboBox->clear();
-    m_resizeComboBox->addItem("Original", 0);
+    m_resizeComboBox->addItem(UILanguage::text("Original"), 0);
     if (fourThree) {
         m_resizeComboBox->addItem("1080p (1440×1080)", 1080);
         m_resizeComboBox->addItem("720p (960×720)", 720);
@@ -731,7 +732,7 @@ void PdfMakerDialog::onMakePdf()
     QStringList selectedFolders = getCheckedFolderPaths();
 
     if (selectedFolders.isEmpty()) {
-        emit statusMessage("Please select at least one folder");
+        emit statusMessage(UILanguage::text("Please select at least one folder"));
         return;
     }
 
@@ -741,7 +742,7 @@ void PdfMakerDialog::onMakePdf()
     }
 
     if (totalImages == 0) {
-        emit statusMessage("No images found in selected folders");
+        emit statusMessage(UILanguage::text("No images found in selected folders"));
         return;
     }
 
@@ -753,9 +754,9 @@ void PdfMakerDialog::onMakePdf()
     if (batchMode) {
         QString chosen = QFileDialog::getSaveFileName(
             this,
-            "Choose Folder Name for Batch PDFs",
+            UILanguage::text("Choose Folder Name for Batch PDFs"),
             m_baseOutputDir + "/PDFs",
-            QStringLiteral("Folder (*)"),
+            UILanguage::text("Folder (*)"),
             nullptr,
             QFileDialog::DontConfirmOverwrite
         );
@@ -767,7 +768,7 @@ void PdfMakerDialog::onMakePdf()
         }
         QDir().mkpath(chosen);
         if (!QDir(chosen).exists()) {
-            emit statusMessage(QString("Failed to create output folder: %1").arg(chosen));
+            emit statusMessage(UILanguage::text("Failed to create output folder: %1").arg(chosen));
             return;
         }
         batchOutputDir = chosen;
@@ -777,9 +778,9 @@ void PdfMakerDialog::onMakePdf()
 
         combinedSavePath = QFileDialog::getSaveFileName(
             this,
-            "Save PDF",
+            UILanguage::text("Save PDF"),
             m_baseOutputDir + "/" + defaultName,
-            "PDF Files (*.pdf)"
+            UILanguage::text("PDF Files (*.pdf)")
         );
 
         if (combinedSavePath.isEmpty()) {
@@ -791,7 +792,7 @@ void PdfMakerDialog::onMakePdf()
         }
     }
 
-    emit statusMessage(batchMode ? "Generating PDFs..." : "Generating PDF...");
+    emit statusMessage(batchMode ? UILanguage::text("Generating PDFs...") : UILanguage::text("Generating PDF..."));
 
     m_progressBar->setRange(0, totalImages);
     m_progressBar->setValue(0);
@@ -832,33 +833,33 @@ void PdfMakerDialog::onMakePdf()
             if (pages > 0) {
                 filesWritten++;
                 lastWritten = outPath;
-                emit statusMessage(QString("Wrote %1 (%2 pages)").arg(pdfName).arg(pages));
+                emit statusMessage(UILanguage::text("Wrote %1 (%2 pages)").arg(pdfName).arg(pages));
             }
         }
 
         if (filesWritten > 0) {
             m_lastPdfPath = batchOutputDir;
             m_lastOutputIsFolder = true;
-            m_openPdfButton->setText("Open Folder");
+            m_openPdfButton->setText(UILanguage::text("Open Folder"));
             m_openPdfButton->setEnabled(true);
         }
 
         m_makePdfButton->setEnabled(true);
         emit statusMessage(
-            QString("Batch complete: %1 PDFs in %2").arg(filesWritten).arg(batchOutputDir));
+            UILanguage::text("Batch complete: %1 PDFs in %2").arg(filesWritten).arg(batchOutputDir));
     } else {
         int pages = writePdf(combinedSavePath, selectedFolders);
 
         if (pages > 0) {
             m_lastPdfPath = combinedSavePath;
             m_lastOutputIsFolder = false;
-            m_openPdfButton->setText("Open PDF");
+            m_openPdfButton->setText(UILanguage::text("Open PDF"));
             m_openPdfButton->setEnabled(true);
         }
 
         m_makePdfButton->setEnabled(true);
         emit statusMessage(
-            QString("PDF saved: %1 (%2 pages)").arg(combinedSavePath).arg(pages));
+            UILanguage::text("PDF saved: %1 (%2 pages)").arg(combinedSavePath).arg(pages));
     }
 }
 
@@ -888,11 +889,11 @@ void PdfMakerDialog::onModeChanged()
     m_modeStack->setCurrentIndex(video ? 1 : 0);
 
     if (!m_exporting) {
-        m_makePdfButton->setText(video ? "Make Video" : "Make PDF");
+        m_makePdfButton->setText(video ? UILanguage::text("Make Video") : UILanguage::text("Make PDF"));
     }
     const QString lastPath = video ? m_lastVideoPath : m_lastPdfPath;
     const bool lastIsFolder = video ? m_lastVideoIsFolder : m_lastOutputIsFolder;
-    m_openPdfButton->setText(lastIsFolder ? "Open Folder" : (video ? "Open Video" : "Open PDF"));
+    m_openPdfButton->setText(lastIsFolder ? UILanguage::text("Open Folder") : (video ? UILanguage::text("Open Video") : UILanguage::text("Open PDF")));
     m_openPdfButton->setEnabled(!lastPath.isEmpty());
     updateFolderSelectionLabel();
 }
@@ -902,7 +903,7 @@ void PdfMakerDialog::onMakeClicked()
     if (m_exporting) {
         m_cancelRequested = true;
         m_makePdfButton->setEnabled(false);
-        emit statusMessage("Cancelling...");
+        emit statusMessage(UILanguage::text("Cancelling..."));
         return;
     }
     if (isVideoMode()) {
@@ -957,7 +958,7 @@ void PdfMakerDialog::onPdfSettingChanged()
     settings.setValue("reduceSize", m_reduceFileSizeCheckbox->isChecked());
     settings.endGroup();
     if (!SettingsStore::sync(settings))
-        emit statusMessage("Cannot save export settings: " + settings.fileName());
+        emit statusMessage(UILanguage::text("Cannot save export settings: ") + settings.fileName());
 }
 
 void PdfMakerDialog::applyVideoOptionsToUi(const VideoExportOptions& o)
@@ -1000,7 +1001,7 @@ void PdfMakerDialog::populateBitrates(VideoExportOptions::AudioMode codec, int s
     QSignalBlocker block(m_audioBitrateComboBox);
     m_audioBitrateComboBox->clear();
     for (int kbps : VideoExportOptions::bitrateChoices(codec)) {
-        m_audioBitrateComboBox->addItem(QString("%1 kbps").arg(kbps), kbps);
+        m_audioBitrateComboBox->addItem(UILanguage::text("%1 kbps").arg(kbps), kbps);
     }
     int i = m_audioBitrateComboBox->findData(selectKbps);
     if (i < 0) {
@@ -1049,7 +1050,7 @@ void PdfMakerDialog::onVideoSettingChanged()
     settings.setValue("audioSampleRate", o.audioSampleRate);
     settings.endGroup();
     if (!SettingsStore::sync(settings))
-        emit statusMessage("Cannot save export settings: " + settings.fileName());
+        emit statusMessage(UILanguage::text("Cannot save export settings: ") + settings.fileName());
 }
 
 void PdfMakerDialog::populateVideoTable()
@@ -1094,11 +1095,11 @@ void PdfMakerDialog::populateVideoTable()
 
         QTableWidgetItem* audioItem = new QTableWidgetItem();
         if (!hasTimeline) {
-            audioItem->setText("No timeline.json (extract with the timeline on)");
+            audioItem->setText(UILanguage::text("No timeline.json (extract with the timeline on)"));
             audioItem->setFlags(Qt::NoItemFlags);
         } else if (source.isEmpty()) {
-            audioItem->setText("None (silent)");
-            audioItem->setToolTip("Double-click or use Choose... to add the original video or an audio file");
+            audioItem->setText(UILanguage::text("None (silent)"));
+            audioItem->setToolTip(UILanguage::text("Double-click or use Choose... to add the original video or an audio file"));
         } else {
             audioItem->setText(QFileInfo(source).fileName());
             audioItem->setToolTip(source);
@@ -1110,11 +1111,11 @@ void PdfMakerDialog::populateVideoTable()
         actionsLayout->setContentsMargins(4, 0, 4, 0);
         actionsLayout->setSpacing(4);
         QToolButton* chooseButton = new QToolButton(actions);
-        chooseButton->setText("Choose...");
-        chooseButton->setToolTip("Choose the original video or an audio file");
+        chooseButton->setText(UILanguage::text("Choose..."));
+        chooseButton->setToolTip(UILanguage::text("Choose the original video or an audio file"));
         QToolButton* clearButton = new QToolButton(actions);
-        clearButton->setText("Clear");
-        clearButton->setToolTip("Export this folder without audio");
+        clearButton->setText(UILanguage::text("Clear"));
+        clearButton->setToolTip(UILanguage::text("Export this folder without audio"));
         chooseButton->setEnabled(hasTimeline);
         clearButton->setEnabled(hasTimeline && !source.isEmpty());
         actionsLayout->addWidget(chooseButton);
@@ -1135,9 +1136,9 @@ void PdfMakerDialog::chooseAudioSource(const QString& folderPath)
         startDir = m_baseOutputDir;
     }
     const QString path = QFileDialog::getOpenFileName(
-        this, "Choose Audio Source", startDir,
-        "Video or audio (*.mp4 *.m4v *.mov *.mkv *.webm *.avi *.wmv *.flv *.ts *.mts "
-        "*.m4a *.aac *.mp3 *.wav *.flac *.ogg *.opus *.wma);;All files (*)");
+        this, UILanguage::text("Choose Audio Source"), startDir,
+        UILanguage::text("Video or audio (*.mp4 *.m4v *.mov *.mkv *.webm *.avi *.wmv *.flv *.ts *.mts "
+        "*.m4a *.aac *.mp3 *.wav *.flac *.ogg *.opus *.wma);;All files (*)"));
     if (path.isEmpty()) {
         return;
     }
@@ -1163,7 +1164,7 @@ void PdfMakerDialog::setExporting(bool exporting)
     m_toggleSelectFoldersButton->setEnabled(!exporting);
     m_openPdfButton->setEnabled(!exporting && !(isVideoMode() ? m_lastVideoPath : m_lastPdfPath).isEmpty());
     m_makePdfButton->setEnabled(true);
-    m_makePdfButton->setText(exporting ? "Cancel" : (isVideoMode() ? "Make Video" : "Make PDF"));
+    m_makePdfButton->setText(exporting ? UILanguage::text("Cancel") : (isVideoMode() ? UILanguage::text("Make Video") : UILanguage::text("Make PDF")));
 }
 
 void PdfMakerDialog::closeEvent(QCloseEvent* event)
@@ -1190,7 +1191,7 @@ void PdfMakerDialog::onMakeVideo()
 {
     const QStringList folders = getCheckedFolderPaths(m_videoTable);
     if (folders.isEmpty()) {
-        emit statusMessage("Please select at least one folder");
+        emit statusMessage(UILanguage::text("Please select at least one folder"));
         return;
     }
 
@@ -1201,8 +1202,8 @@ void PdfMakerDialog::onMakeVideo()
     QString batchDir;
     if (folders.size() == 1) {
         const QString defaultName = stripSlidesPrefix(QFileInfo(folders.first()).fileName()) + ".mp4";
-        singlePath = QFileDialog::getSaveFileName(this, "Save Video", m_baseOutputDir + "/" + defaultName,
-                                                  "MP4 Video (*.mp4)", nullptr, QFileDialog::DontConfirmOverwrite);
+        singlePath = QFileDialog::getSaveFileName(this, UILanguage::text("Save Video"), m_baseOutputDir + "/" + defaultName,
+                                                  UILanguage::text("MP4 Video (*.mp4)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (singlePath.isEmpty()) {
             return;
         }
@@ -1210,8 +1211,8 @@ void PdfMakerDialog::onMakeVideo()
             singlePath += ".mp4";
         }
     } else {
-        QString chosen = QFileDialog::getSaveFileName(this, "Choose Folder Name for Videos",
-                                                      m_baseOutputDir + "/Videos", QStringLiteral("Folder (*)"),
+        QString chosen = QFileDialog::getSaveFileName(this, UILanguage::text("Choose Folder Name for Videos"),
+                                                      m_baseOutputDir + "/Videos", UILanguage::text("Folder (*)"),
                                                       nullptr, QFileDialog::DontConfirmOverwrite);
         if (chosen.isEmpty()) {
             return;
@@ -1221,7 +1222,7 @@ void PdfMakerDialog::onMakeVideo()
         }
         QDir().mkpath(chosen);
         if (!QDir(chosen).exists()) {
-            emit statusMessage(QString("Failed to create output folder: %1").arg(chosen));
+            emit statusMessage(UILanguage::text("Failed to create output folder: %1").arg(chosen));
             return;
         }
         batchDir = chosen;
@@ -1249,7 +1250,7 @@ void PdfMakerDialog::onMakeVideo()
             options.audioMode = VideoExportOptions::AudioMode::None;
         }
 
-        emit statusMessage(QString("Making video %1/%2: %3").arg(i + 1).arg(folders.size()).arg(name));
+        emit statusMessage(UILanguage::text("Making video %1/%2: %3").arg(i + 1).arg(folders.size()).arg(name));
         const VideoExportResult result = VideoExporter::exportFolder(
             folder, outPath, options, [this, i](double fraction) {
                 m_progressBar->setValue(int((i + fraction) * 1000));
@@ -1258,19 +1259,19 @@ void PdfMakerDialog::onMakeVideo()
             });
 
         for (const QString& w : result.warnings) {
-            emit statusMessage(QString("%1: %2").arg(name, w));
+            emit statusMessage(QString("%1: %2").arg(name, UILanguage::message(w)));
         }
         if (result.cancelled) {
             cancelled = true;
         } else if (!result.ok) {
-            emit statusMessage(QString("Video failed for %1: %2").arg(name, result.error));
+            emit statusMessage(UILanguage::text("Video failed for %1: %2").arg(name, UILanguage::message(result.error)));
         } else {
             ++written;
             lastWritten = result.outputPath;
-            emit statusMessage(QString("Wrote %1 (%2 MB, audio: %3)")
+            emit statusMessage(UILanguage::text("Wrote %1 (%2 MB, audio: %3)")
                                    .arg(QFileInfo(result.outputPath).fileName())
                                    .arg(QFileInfo(result.outputPath).size() / 1048576.0, 0, 'f', 1)
-                                   .arg(result.audioInfo));
+                                   .arg(UILanguage::message(result.audioInfo)));
         }
         if (result.ok) m_progressBar->setValue(1000 * (i + 1));
     }
@@ -1283,8 +1284,8 @@ void PdfMakerDialog::onMakeVideo()
     onModeChanged();
 
     if (cancelled) {
-        emit statusMessage(QString("Video export cancelled (%1 written)").arg(written));
+        emit statusMessage(UILanguage::text("Video export cancelled (%1 written)").arg(written));
     } else if (folders.size() > 1) {
-        emit statusMessage(QString("Batch complete: %1 videos in %2").arg(written).arg(batchDir));
+        emit statusMessage(UILanguage::text("Batch complete: %1 videos in %2").arg(written).arg(batchDir));
     }
 }

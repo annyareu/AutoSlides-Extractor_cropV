@@ -79,6 +79,7 @@ private slots:
 
 private:
     void setupUI();
+    void logMessage(const QString& message);
     void setupLeftPanel();
     void setupRightPanel();
     void setupVideoInputSection();
@@ -153,6 +154,7 @@ private:
     // Status Section
     QGroupBox* m_statusGroup;
     QTextEdit* m_statusText;
+    QStringList m_statusHistory;
 
     // Right Panel - Post-Processing
     QWidget* m_rightPanel;

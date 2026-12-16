@@ -365,8 +365,9 @@ bool VideoExporter::isOpusAvailable()
 VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
                                               const QString& outputPath,
                                               const VideoExportOptions& requested,
-                                              const ProgressFn& progress)
+                                              const ProgressFn& inputProgress)
 {
+    ProgressFn progress=inputProgress;
     auto options=requested;
     const bool screen=options.screenCapture;
     ScreenCapture capture;
@@ -405,11 +406,45 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
         return fail(QStringLiteral("No timeline.json in %1 (extract with \"Write timeline\" on)")
                         .arg(dir.dirName()));
     }
+    const auto saveCaptureSummary=[&](VideoExportResult& finished){
+        AnalysisRegions regions;
+        const QString path=finished.outputPath+".capture.json";
+        if(!QFileInfo::exists(path) && AnalysisRegions::load(slidesDir,regions) &&
+           capture.saveAnalysis(path,regions,finished.frames))finished.motionMapPath=path;
+        else finished.warnings<<"Capture summary not saved. Verified MP4 is available.";
+    };
     if(screen) {
         try {
             capture.analyze(timeline.sourcePath,slidesDir,options.applyReview,options.repeatSeconds,progress);
         } catch(const std::exception& e) {
             return capture.stopped ? cancelled() : fail(QString::fromUtf8(e.what()));
+        }
+        if(!capture.streams.empty()){
+            QString reason;
+            if(capture.trimmed || (capture.review.freezeEnabled && !capture.review.freezes.empty())){
+                reason="Cuts or frozen regions require rendering.";
+            }else if(options.targetHeight!=0 || options.audioMode!=VideoExportOptions::AudioMode::Copy){
+                reason="Direct copy requires original size and original audio.";
+            }else{
+                // Smart Copy publishes only after verifying the hybrid MP4.
+                // If the source is incompatible, reuse the same screen plan,
+                // keeping all live frames and the original edit decisions.
+                double reached=.32;
+                auto direct=SmartCopyExporter::exportFolder(slidesDir,outputPath,options,[&](double f){
+                    reached=std::max(reached,.32+.68*f);
+                    return !inputProgress || inputProgress(reached);
+                },&capture);
+                if(direct.cancelled)return direct;
+                if(direct.ok){
+                    saveCaptureSummary(direct);
+                    return direct;
+                }
+                reason=direct.error;
+                if(inputProgress)progress=[reached,&inputProgress](double f){
+                    return inputProgress(reached+(1.-reached)*std::clamp((f-.32)/.68,0.,1.));
+                };
+            }
+            result.warnings<<QString("Video inserts encoded at source frame rate. Direct copy unavailable: %1").arg(reason);
         }
         // Arbitrary edits can split a compressed audio packet. Use one AAC
         // encoder over the selected PCM samples, never copy a neighbouring word.
@@ -1144,13 +1179,7 @@ VideoExportResult VideoExporter::exportFolder(const QString& slidesDir,
     if (!report(0.99)) return cancelled();
     QString publishError;
     if (!target.publish(result.outputPath, publishError)) return fail(publishError);
-    if(screen) {
-        AnalysisRegions regions;
-        const QString reportPath=result.outputPath+".capture.json";
-        if(!QFileInfo::exists(reportPath) && AnalysisRegions::load(slidesDir,regions) &&
-           capture.saveAnalysis(reportPath,regions)) result.motionMapPath=reportPath;
-        else result.warnings<<"Capture summary not saved. Verified MP4 is available.";
-    }
+    if(screen)saveCaptureSummary(result);
     result.ok = true;
     result.durationSeconds = outEnd;
     if (progress) progress(1.0); // publication is committed; late cancellation must not delete it

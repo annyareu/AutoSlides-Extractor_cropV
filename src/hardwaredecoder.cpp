@@ -200,13 +200,15 @@ bool HardwareDecoder::previewFrame(double seconds, cv::Mat& result)
         return false;
     }
     avcodec_flush_buffers(m_codecContext);
+    bool done=false;
     const auto onFrame = [&](AVFrame* frame) {
-        if (!result.empty()) return;
+        if (done) return;
         const double ts = frameTimestampSeconds(frame);
-        if (ts < 0.0 || ts + 0.000001 >= target)
-            convertFrameToMat(frame, result);
+        if(ts > target + 0.000001 && !result.empty()){done=true;return;}
+        convertFrameToMat(frame, result);
+        if(ts < 0.0 || ts + 0.000001 >= target)done=true;
     };
-    while (!m_shouldCancel && result.empty()) {
+    while (!m_shouldCancel && !done) {
         const int ret = av_read_frame(m_formatContext, m_packet);
         if (ret < 0) {
             sendPacketAndDrain(nullptr, onFrame);

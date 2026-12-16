@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "autocroptestpreviewwidget.h"
 
 #include <QPainter>
@@ -46,7 +47,7 @@ void AutoCropTestPreviewWidget::paintEvent(QPaintEvent* event)
 
     if (m_pixmap.isNull()) {
         painter.setPen(QColor(180, 180, 180));
-        painter.drawText(rect(), Qt::AlignCenter, "No image selected");
+        painter.drawText(rect(), Qt::AlignCenter, UILanguage::text("No image selected"));
         return;
     }
 

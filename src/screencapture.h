@@ -9,7 +9,7 @@
 // identical presentation timestamps, and never seeks to approximate keyframes.
 struct ScreenCapture {
     using Time = MotionPlan::Time;
-    std::vector<MotionPlan::Range> keep,live;
+    std::vector<MotionPlan::Range> keep,live,streams,copied;
     std::vector<CapturePlan::Frame> frames;
     MotionMap::Review review;
     QJsonObject identity;
@@ -17,6 +17,7 @@ struct ScreenCapture {
     qint64 duration=0;
     bool trimmed=false, stopped=false;
     qint64 insetFrames=0;
+    qint64 copiedFrames=0;
     double fps=0;
 
     template<class Progress>
@@ -53,7 +54,8 @@ struct ScreenCapture {
         },960);
         if(!ok) throw std::runtime_error(decoder.getLastError());
         insetFrames=analysis.insetFrames;
-        live=review.automatic ? analysis.finish() : review.motion;
+        if(review.automatic){streams=analysis.finish();live=streams;}
+        else live=review.motion;
         frames=CapturePlan::select(observed,keep,live,Time(repeatSeconds)*1000000);
         if(frames.empty())throw std::runtime_error("No screen frames to encode");
     }
@@ -93,12 +95,16 @@ struct ScreenCapture {
             throw std::runtime_error("Source or timestamps changed during screen capture");
     }
 
-    bool saveAnalysis(const QString& path,const AnalysisRegions& regions) const {
+    bool saveAnalysis(const QString& path,const AnalysisRegions& regions,qint64 outputFrames=-1) const {
+        const qint64 total=outputFrames<0?qint64(frames.size()):outputFrames;
         return MotionMap::Detail::write(path,{{"version",1},{"source",identity},
             {"analysisRegions",MotionMap::regionObject(regions.toFrameSize(size))},{"reviewed",false},
             {"freezeMasks",MotionMap::activeMasks(review)},
             {"intervals",MotionMap::Detail::encodeRanges(live)},
-            {"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",qint64(frames.size())},
+            {"streamIntervals",MotionMap::Detail::encodeRanges(streams)},
+            {"copiedIntervals",MotionMap::Detail::encodeRanges(copied)},
+            {"copiedFrames",copiedFrames},{"encodedFrames",total-copiedFrames},
+            {"insetFrames",insetFrames},{"kept",MotionMap::Detail::encodeRanges(keep)},{"frames",total},
             {"origin",review.automatic?"automatic":"editor"}});
     }
 };

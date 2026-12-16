@@ -12,7 +12,8 @@ struct Output { std::vector<Entry> entries; std::vector<Range> copied; };
 // Preserve original decode timestamps. For sparse stills, pair display-order
 // PTS with the decode-order DTS slot at the same rank in the original GOPs.
 inline Output build(const std::vector<Packet>& packets, Time end,
-                    std::vector<Range> keep, std::map<Time,int> slides, Time repeat) {
+                    std::vector<Range> keep, std::map<Time,int> slides, Time repeat,
+                    bool containedOnly=false) {
     if (packets.empty() || !packets.front().idr || packets.front().pts!=0 ||
         end<=0 || repeat<0) throw std::invalid_argument("Invalid initial video clock");
     keep=MotionPlan::normalize(std::move(keep),end);
@@ -46,8 +47,11 @@ inline Output build(const std::vector<Packet>& packets, Time end,
             if(display[i]<packets[i].dts)
                 throw std::invalid_argument("No safe decode timestamp slot");
         while(r<keep.size() && keep[r].end<=start) ++r;
-        const bool copy=(r<keep.size() && keep[r].start<stop) ||
-                        slides.upper_bound(start)==slides.begin();
+        // The screen plan already has every live frame. Copy only whole GOPs
+        // inside a stream, so an adjacent presenter cannot leak into a slide.
+        const bool copy=containedOnly
+            ? (r<keep.size() && keep[r].start<=start && keep[r].end>=stop)
+            : ((r<keep.size() && keep[r].start<stop) || slides.upper_bound(start)==slides.begin());
         gops.push_back({a,z,start,stop,copy});
     }
     Output out;

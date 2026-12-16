@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "clitab.h"
 #include "cliinstaller.h"
 
@@ -19,15 +20,15 @@ CliTab::CliTab(QWidget* parent)
     tabLayout->setContentsMargins(12, 12, 12, 12);
 
     // === INSTALLATION GROUP ===
-    QGroupBox* installGroup = new QGroupBox("Command-Line Tool Installation", this);
+    QGroupBox* installGroup = new QGroupBox(UILanguage::text("Command-Line Tool Installation"), this);
     QVBoxLayout* installLayout = new QVBoxLayout(installGroup);
     installLayout->setContentsMargins(12, 12, 12, 12);
     installLayout->setSpacing(8);
 
     QLabel* installHelpLabel = new QLabel(
-        "Install the 'SlidesExtractor' command so it can be used from a terminal "
+        UILanguage::text("Install the 'SlidesExtractor' command so it can be used from a terminal "
         "to run extractions without opening this app. The wrapper points at the "
-        "currently-running app — reinstall after moving the application.", this);
+        "currently-running app — reinstall after moving the application."), this);
     installHelpLabel->setWordWrap(true);
     installHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
     installLayout->addWidget(installHelpLabel);
@@ -45,9 +46,9 @@ CliTab::CliTab(QWidget* parent)
     installLayout->addWidget(m_pathHintLabel);
 
     QHBoxLayout* buttonRow = new QHBoxLayout();
-    m_installButton = new QPushButton("Install CLI", this);
-    m_uninstallButton = new QPushButton("Uninstall CLI", this);
-    m_copyPathLineButton = new QPushButton("Copy export line", this);
+    m_installButton = new QPushButton(UILanguage::text("Install CLI"), this);
+    m_uninstallButton = new QPushButton(UILanguage::text("Uninstall CLI"), this);
+    m_copyPathLineButton = new QPushButton(UILanguage::text("Copy export line"), this);
     m_copyPathLineButton->setVisible(false);
     buttonRow->addWidget(m_installButton);
     buttonRow->addWidget(m_uninstallButton);
@@ -58,16 +59,16 @@ CliTab::CliTab(QWidget* parent)
     tabLayout->addWidget(installGroup);
 
     // === USAGE GROUP ===
-    QGroupBox* usageGroup = new QGroupBox("Usage Examples", this);
+    QGroupBox* usageGroup = new QGroupBox(UILanguage::text("Usage Examples"), this);
     QVBoxLayout* usageLayout = new QVBoxLayout(usageGroup);
     usageLayout->setContentsMargins(12, 12, 12, 12);
     usageLayout->setSpacing(8);
 
     QLabel* usageHelpLabel = new QLabel(
-        "Only --video and --output are required. Parameter thresholds default to the values "
+        UILanguage::text("Only --video and --output are required. Parameter thresholds default to the values "
         "saved in this Settings dialog, while post-processing phases, auto-crop, and timeline output "
         "are opt-in via CLI flags. Removed slides go to the application's review-able "
-        "trash, so you can later open this app and use Slides Review.", this);
+        "trash, so you can later open this app and use Slides Review."), this);
     usageHelpLabel->setWordWrap(true);
     usageHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
     usageLayout->addWidget(usageHelpLabel);
@@ -77,7 +78,7 @@ CliTab::CliTab(QWidget* parent)
     m_exampleText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_exampleText->setMinimumHeight(220);
     m_exampleText->setPlainText(
-        "# Basic extraction (defaults from this Settings dialog)\n"
+        UILanguage::text("# Basic extraction (defaults from this Settings dialog)\n"
         "SlidesExtractor --video lecture.mp4 --output ~/Slides\n"
         "\n"
         "# Post-processing with pHash, ML, auto-crop may_be_slide & post-crop dedup\n"
@@ -102,12 +103,12 @@ CliTab::CliTab(QWidget* parent)
         "\n"
         "# Override SSIM threshold and JPEG quality for one run\n"
         "SlidesExtractor --video lecture.mp4 --output ~/Slides \\\n"
-        "    --ssim-threshold 0.999 --jpeg-quality 80");
+        "    --ssim-threshold 0.999 --jpeg-quality 80"));
     usageLayout->addWidget(m_exampleText);
 
     QHBoxLayout* copyRow = new QHBoxLayout();
     copyRow->addStretch();
-    m_copyExampleButton = new QPushButton("Copy Example", this);
+    m_copyExampleButton = new QPushButton(UILanguage::text("Copy Example"), this);
     copyRow->addWidget(m_copyExampleButton);
     usageLayout->addLayout(copyRow);
 
@@ -131,24 +132,23 @@ void CliTab::refreshStatus()
 
     switch (state) {
     case CliInstaller::State::NotInstalled:
-        m_statusLabel->setText(QString("<b>Status:</b> Not installed.<br><b>Will install at:</b> %1").arg(location));
-        m_installButton->setText("Install CLI");
+        m_statusLabel->setText(UILanguage::text("<b>Status:</b> Not installed.<br><b>Will install at:</b> %1").arg(location));
+        m_installButton->setText(UILanguage::text("Install CLI"));
         m_installButton->setEnabled(true);
         m_installButton->setVisible(true);
         m_uninstallButton->setEnabled(false);
         break;
     case CliInstaller::State::Installed:
-        m_statusLabel->setText(QString("<b>Status:</b> Installed.<br><b>Location:</b> %1").arg(location));
-        m_installButton->setText("Reinstall");
+        m_statusLabel->setText(UILanguage::text("<b>Status:</b> Installed.<br><b>Location:</b> %1").arg(location));
+        m_installButton->setText(UILanguage::text("Reinstall"));
         m_installButton->setEnabled(true);
         m_installButton->setVisible(true);
         m_uninstallButton->setEnabled(true);
         break;
     case CliInstaller::State::Stale:
-        m_statusLabel->setText(QString(
-            "<b>Status:</b> Out of date — the installed wrapper points at a different app location.<br>"
+        m_statusLabel->setText(UILanguage::text("<b>Status:</b> Out of date — the installed wrapper points at a different app location.<br>"
             "<b>Location:</b> %1<br>Click Reinstall to update it.").arg(location));
-        m_installButton->setText("Reinstall");
+        m_installButton->setText(UILanguage::text("Reinstall"));
         m_installButton->setEnabled(true);
         m_installButton->setVisible(true);
         m_uninstallButton->setEnabled(true);
@@ -158,9 +158,9 @@ void CliTab::refreshStatus()
     bool inPath = CliInstaller::isInstallDirInPath();
     bool showHint = (state != CliInstaller::State::NotInstalled) && !inPath;
     if (showHint) {
-        QString hintHtml = CliInstaller::pathHint().toHtmlEscaped();
+        QString hintHtml = UILanguage::message(CliInstaller::pathHint()).toHtmlEscaped();
         hintHtml.replace('\n', QStringLiteral("<br>"));
-        m_pathHintLabel->setText("<b>Note:</b> the install directory does not appear on your PATH.<br>" +
+        m_pathHintLabel->setText(UILanguage::text("<b>Note:</b> the install directory does not appear on your PATH.<br>") +
                                  hintHtml);
     }
     m_pathHintLabel->setVisible(showHint);
@@ -172,26 +172,26 @@ void CliTab::onCopyPathLine()
     QString line = CliInstaller::pathExportLine();
     if (line.isEmpty()) return;
     QGuiApplication::clipboard()->setText(line);
-    emit statusMessage("Copied PATH export line to clipboard.");
+    emit statusMessage(UILanguage::text("Copied PATH export line to clipboard."));
 }
 
 void CliTab::onInstall()
 {
     QString err;
     if (!CliInstaller::install(&err)) {
-        emit statusMessage("Install CLI failed: " + err);
+        emit statusMessage(UILanguage::text("Install CLI failed: ") + UILanguage::message(err));
         refreshStatus();
         return;
     }
 
-    QString message = "Installed CLI at " + CliInstaller::installLocation() + ".";
+    QString message = UILanguage::text("Installed CLI at ") + CliInstaller::installLocation() + ".";
     if (!CliInstaller::isInstallDirInPath()) {
-        message += " " + CliInstaller::pathHint().replace('\n', ' ');
+        message += " " + UILanguage::message(CliInstaller::pathHint()).replace('\n', ' ');
     } else {
 #ifdef Q_OS_WIN
-        message += " Open a new terminal to use it.";
+        message += UILanguage::text(" Open a new terminal to use it.");
 #else
-        message += " Available in any new terminal.";
+        message += UILanguage::text(" Available in any new terminal.");
 #endif
     }
     emit statusMessage(message);
@@ -203,9 +203,9 @@ void CliTab::onUninstall()
     // No confirmation dialog: project convention avoids QMessageBox (see CLAUDE.md).
     QString err;
     if (!CliInstaller::uninstall(&err)) {
-        emit statusMessage("Uninstall CLI failed: " + err);
+        emit statusMessage(UILanguage::text("Uninstall CLI failed: ") + UILanguage::message(err));
     } else {
-        emit statusMessage("Uninstalled SlidesExtractor CLI.");
+        emit statusMessage(UILanguage::text("Uninstalled SlidesExtractor CLI."));
     }
     refreshStatus();
 }
@@ -221,5 +221,5 @@ void CliTab::onCopyExample()
         text.replace(QChar(0x2029), QLatin1Char('\n'));
     }
     QGuiApplication::clipboard()->setText(text);
-    emit statusMessage("CLI example copied to clipboard.");
+    emit statusMessage(UILanguage::text("CLI example copied to clipboard."));
 }

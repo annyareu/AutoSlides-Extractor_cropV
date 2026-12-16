@@ -1,4 +1,7 @@
+#include "uilanguage.h"
 #include "motionreview.h"
+#include "editmarksdialog.h"
+#include <QScrollBar>
 #include "motionmap.h"
 #include "hardwaredecoder.h"
 #include "screenanalysis.h"
@@ -66,7 +69,7 @@ public:
     {
         setMinimumHeight(38);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setToolTip("Click to seek or select. Drag to add a range or move its edges.");
+        setToolTip(UILanguage::text("Click to seek or select. Drag to add a range or move its edges."));
     }
 
     std::function<void(Time)> seek;
@@ -74,6 +77,7 @@ public:
     std::function<void()> activated;
 
     int selected() const { return selected_; }
+    void setWindow(Time first, Time last) { window_ = {first, last}; update(); }
     void position(Time time) { position_ = time; update(); }
     void select(int mark) { selected_ = mark; update(); }
 
@@ -237,13 +241,16 @@ private:
 
     int x(Time value) const
     {
-        return 6 + qRound(double(std::max(1, width() - 12)) * double(value) / double(duration_));
+        if (value < window_.start) return -12;
+        if (value > window_.end) return width() + 12;
+        return 6 + qRound(std::max(1, width() - 12) * double(value - window_.start) /
+                          double(window_.end - window_.start));
     }
 
     Time time(int px) const
     {
-        return std::clamp<Time>(std::llround(double(px - 6) * double(duration_) /
-                                             std::max(1, width() - 12)), 0, duration_);
+        auto fraction = std::clamp(double(px - 6) / std::max(1, width() - 12), 0.0, 1.0);
+        return window_.start + std::llround(fraction * double(window_.end - window_.start));
     }
 
     QRect rectangle(Range range) const
@@ -255,6 +262,7 @@ private:
     std::vector<Range> colored_;
     const Time duration_;
     const QColor color_;
+    Range window_{0, duration_};
     Time position_ = 0;
     Time origin_ = 0;
     int selected_ = -1;
@@ -270,7 +278,7 @@ public:
     {
         setMinimumSize(320, 180);
         setFocusPolicy(Qt::StrongFocus);
-        setToolTip("Silent sampled preview. Space plays or pauses. Left and Right skip ten seconds.");
+        setToolTip(UILanguage::text("Silent sampled preview. Space plays or pauses. Left and Right skip ten seconds."));
     }
 
     void present(const QImage& image, const std::vector<MotionMap::Freeze>& visible)
@@ -286,7 +294,7 @@ public:
                 if(selectionChanged)selectionChanged();
             }
         }
-        message_ = "Preview unavailable at this position";
+        message_ = UILanguage::text("Preview unavailable at this position");
         update();
     }
 
@@ -298,7 +306,7 @@ public:
         setCursor(enabled ? Qt::CrossCursor : Qt::ArrowCursor);
         if (enabled) {
             image_ = {};
-            message_ = "Opening the first frame of the freeze interval…";
+            message_ = UILanguage::text("Opening the first frame of the freeze interval…");
         }
         update();
     }
@@ -384,7 +392,7 @@ private:
 
     const QSize sourceSize_;
     QImage image_;
-    QString message_ = "Opening preview…";
+    QString message_ = UILanguage::text("Opening preview…");
     std::vector<MotionMap::Freeze> visible_;
     bool drawing_ = false;
     std::optional<QPointF> start_;
@@ -498,22 +506,22 @@ std::optional<Range> editRange(QWidget* parent, const QString& title, Range init
         input->setDecimals(6);
         input->setRange(0, double(duration) / second);
         input->setValue(double(value) / second);
-        input->setSingleStep(0.1);
-        input->setSuffix(" s");
+        input->setSingleStep(0.01);
+        input->setSuffix(UILanguage::text(" s"));
         row->addWidget(input, 1);
-        auto* here = new QPushButton("Use playhead", &dialog);
+        auto* here = new QPushButton(UILanguage::text("Use playhead"), &dialog);
         row->addWidget(here);
         QObject::connect(here, &QPushButton::clicked, &dialog, [=] { input->setValue(double(playhead) / second); });
         layout->addRow(label, row);
         return input;
     };
-    auto* start = timeInput("Start", initial.start);
-    auto* end = timeInput("End", initial.end);
+    auto* start = timeInput(UILanguage::russian() ? UILanguage::text("Range start") : QStringLiteral("Start"), initial.start);
+    auto* end = timeInput(UILanguage::russian() ? UILanguage::text("Range end") : QStringLiteral("End"), initial.end);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     layout->addRow(buttons);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (end->value() <= start->value()) {
-            QMessageBox::information(&dialog, title, "End must be later than start.");
+            QMessageBox::information(&dialog, title, UILanguage::text("End must be later than start."));
             return;
         }
         dialog.accept();
@@ -528,7 +536,7 @@ bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regio
     HardwareDecoder decoder;
     std::atomic<bool> cancel{false},done{false};std::atomic<int> percent{0};
     std::vector<Range> found;QString failure;
-    QProgressDialog progress("Scanning motion in the analysis areas...","Cancel",0,100,parent);
+    QProgressDialog progress(UILanguage::text("Scanning motion in the analysis areas..."),UILanguage::text("Cancel"),0,100,parent);
     progress.setWindowModality(Qt::WindowModal);progress.setAutoClose(false);progress.setAutoReset(false);
     progress.setMinimumDuration(0);
     QObject::connect(&progress,&QProgressDialog::canceled,&progress,[&]{cancel=true;decoder.requestCancellation();});
@@ -553,11 +561,11 @@ bool autoScan(QWidget* parent,const QString& source,const AnalysisRegions& regio
             if(!ok||cancel)throw std::runtime_error(decoder.getLastError());
             found=detector.finish();
         }catch(const std::exception& e){failure=QString::fromUtf8(e.what());}
-        catch(...){failure="Unexpected scan error";}
+        catch(...){failure=UILanguage::text("Unexpected scan error");}
         done=true;
     });
     progress.show();poll.start(100);loop.exec();poll.stop();worker.join();progress.hide();
-    if(cancel){error="Cancelled; existing marks retained.";return false;}
+    if(cancel){error=UILanguage::text("Cancelled; existing marks retained.");return false;}
     if(!failure.isEmpty()){error=failure;return false;}
     output=std::move(found);return true;
 }
@@ -571,7 +579,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     qint64 durationUs = 0;
     if (!QFileInfo(source).isFile() || !probe.openVideo(source.toUtf8().toStdString(), false, false) ||
         !probe.motionVideoSpan(durationUs) || durationUs <= 0) {
-        QMessageBox::warning(parent, "Motion Review", "Cannot establish the source video duration.");
+        QMessageBox::warning(parent, UILanguage::text("Motion Review"), UILanguage::text("Cannot establish the source video duration."));
         return false;
     }
     const Time duration = durationUs;
@@ -583,7 +591,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     try {
         mapped = regions.toFrameSize(frameSize);
     } catch (const std::exception& error) {
-        QMessageBox::warning(parent, "Motion Review", QString::fromUtf8(error.what()));
+        QMessageBox::warning(parent, UILanguage::text("Motion Review"), UILanguage::message(QString::fromUtf8(error.what())));
         return false;
     }
     const auto sourceId = MotionMap::identity(source, duration);
@@ -592,7 +600,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     review.frameSize = frameSize;
 
     QDialog dialog(parent);
-    dialog.setWindowTitle("Video Editor — " + QFileInfo(source).fileName());
+    dialog.setWindowTitle(UILanguage::text("Video Editor — ") + QFileInfo(source).fileName());
     dialog.resize(970, 690);
     auto* layout = new QVBoxLayout(&dialog);
     auto* video = new PreviewCanvas(frameSize, &dialog);
@@ -607,18 +615,31 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* playbackRow = new QHBoxLayout(controlPanel);
     playbackRow->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(controlPanel);
-    auto* play = button(playbackRow, "Play");
-    auto* back = button(playbackRow, "−10 s");
-    auto* forward = button(playbackRow, "+10 s");
-    auto* previous = button(playbackRow, "Previous mark");
-    auto* next = button(playbackRow, "Next mark");
+    auto* play = button(playbackRow, UILanguage::text("Play"));
+    auto* back = button(playbackRow, UILanguage::text("−10 s"));
+    auto* forward = button(playbackRow, UILanguage::text("+10 s"));
+    auto* previous = button(playbackRow, UILanguage::text("Previous mark"));
+    auto* next = button(playbackRow, UILanguage::text("Next mark"));
     playbackRow->addStretch();
     auto* timeLabel = new QLabel(&dialog);
-    timeLabel->setToolTip("Playhead on the source timeline");
+    timeLabel->setToolTip(UILanguage::text("Playhead on the source timeline"));
     playbackRow->addWidget(timeLabel);
-    auto* movingInstructions = new QLabel("Drag to mark a range. Drag its edges to adjust it.", &dialog);
+    auto* movingInstructions = new QLabel(UILanguage::text("Drag to mark a range. Drag its edges to adjust it."), &dialog);
     movingInstructions->setWordWrap(true);
-    layout->addWidget(movingInstructions);
+    auto* zoomRow = new QHBoxLayout;
+    layout->addLayout(zoomRow);
+    zoomRow->addWidget(movingInstructions, 1);
+    auto* visibleTimes = new QLabel(&dialog);
+    zoomRow->addWidget(visibleTimes);
+    zoomRow->addWidget(new QLabel(UILanguage::text("Zoom"), &dialog));
+    auto* zoom = new QComboBox(&dialog);
+    zoom->setAccessibleName(UILanguage::text("Zoom"));
+    zoom->addItems({UILanguage::text("Entire video"), UILanguage::text("60 s"), UILanguage::text("10 s"), UILanguage::text("1 s")});
+    zoomRow->addWidget(zoom);
+    auto* pan = new QScrollBar(Qt::Horizontal, &dialog);
+    pan->setAccessibleName(UILanguage::text("Visible time range"));
+    layout->addWidget(pan);
+    pan->hide();
 
     auto* tracks = new QWidget(&dialog);
     auto* trackLayout = new QVBoxLayout(tracks);
@@ -627,69 +648,74 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     layout->addWidget(tracks);
     auto* cutHeader = new QHBoxLayout;
     trackLayout->addLayout(cutHeader);
-    cutHeader->addWidget(new QLabel("<b>Final video</b>", &dialog));
+    cutHeader->addWidget(new QLabel(UILanguage::text("<b>Final video</b>"), &dialog));
     auto* cutStatus = new QLabel(&dialog);
     cutHeader->addWidget(cutStatus, 1);
     auto* cutMode = new QComboBox(&dialog);
-    cutMode->addItems({"Exclude marked ranges", "Keep only marked ranges"});
-    cutMode->setAccessibleName("Final video selection");
+    cutMode->addItems({UILanguage::text("Exclude marked ranges"), UILanguage::text("Keep only marked ranges")});
+    cutMode->setAccessibleName(UILanguage::text("Final video selection"));
     cutHeader->addWidget(cutMode);
-    auto* cutActions = button(cutHeader, "Ranges");
-    cutActions->setAccessibleName("Final video range actions");
+    auto* cutActions = button(cutHeader, UILanguage::text("Ranges"));
+    cutActions->setAccessibleName(UILanguage::text("Final video range actions"));
+    auto* importMarks = button(cutHeader, UILanguage::text("Import…"));
+    auto* saveMarks = button(cutHeader, UILanguage::text("Save…"));
+    auto* resetMarks = button(cutHeader, UILanguage::text("Reset"));
+    importMarks->setToolTip(UILanguage::text("Paste times or open a file to choose the parts to keep or cut."));
+    saveMarks->setToolTip(UILanguage::text("Save final video marks to a separate file."));
     auto* cutTrack = new Timeline(review.output, duration, QColor("#369268"), &dialog);
-    cutTrack->setAccessibleName("Final video timeline");
+    cutTrack->setAccessibleName(UILanguage::text("Final video timeline"));
     trackLayout->addWidget(cutTrack);
 
     auto* motionHeader = new QHBoxLayout;
     trackLayout->addLayout(motionHeader);
-    motionHeader->addWidget(new QLabel("<b>Original motion</b>", &dialog));
+    motionHeader->addWidget(new QLabel(UILanguage::text("<b>Original motion</b>"), &dialog));
     auto* motionStatus = new QLabel(&dialog);
     motionHeader->addWidget(motionStatus, 1);
     auto* motionMode = new QComboBox(&dialog);
-    motionMode->addItems({"Automatic", "Use marked ranges"});
-    motionMode->setAccessibleName("Original motion selection");
-    motionMode->setToolTip("Marked ranges retain the original motion. Elsewhere, only detected screen changes are shown.");
+    motionMode->addItems({UILanguage::text("Automatic"), UILanguage::text("Use marked ranges")});
+    motionMode->setAccessibleName(UILanguage::text("Original motion selection"));
+    motionMode->setToolTip(UILanguage::text("Marked ranges retain the original motion. Elsewhere, only detected screen changes are shown."));
     motionHeader->addWidget(motionMode);
-    auto* scan = button(motionHeader, "Find motion");
-    auto* motionActions = button(motionHeader, "Ranges");
-    motionActions->setAccessibleName("Original motion range actions");
+    auto* scan = button(motionHeader, UILanguage::text("Find motion"));
+    auto* motionActions = button(motionHeader, UILanguage::text("Ranges"));
+    motionActions->setAccessibleName(UILanguage::text("Original motion range actions"));
     auto* motionTrack = new Timeline(review.motion, duration, QColor("#3e7ec9"), &dialog);
-    motionTrack->setAccessibleName("Original motion timeline");
+    motionTrack->setAccessibleName(UILanguage::text("Original motion timeline"));
     trackLayout->addWidget(motionTrack);
 
     auto* freezePanel = new QWidget(&dialog);
     auto* freezeRow = new QHBoxLayout(freezePanel);
     freezeRow->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(freezePanel);
-    auto* freezeEnabled = new QCheckBox("Freeze selected areas", &dialog);
-    freezeEnabled->setToolTip("Hold the selected part of the picture from the start of its interval. Audio keeps playing.");
+    auto* freezeEnabled = new QCheckBox(UILanguage::text("Freeze selected areas"), &dialog);
+    freezeEnabled->setToolTip(UILanguage::text("Hold the selected part of the picture from the start of its interval. Audio keeps playing."));
     freezeRow->addWidget(freezeEnabled);
     auto* freezeList = new QComboBox(&dialog);
-    freezeList->setAccessibleName("Frozen area time intervals");
+    freezeList->setAccessibleName(UILanguage::text("Frozen area time intervals"));
     freezeRow->addWidget(freezeList, 1);
-    auto* freezeAdd = button(freezeRow, "Add area…");
-    auto* freezeActions = button(freezeRow, "Area actions");
+    auto* freezeAdd = button(freezeRow, UILanguage::text("Add area…"));
+    auto* freezeActions = button(freezeRow, UILanguage::text("Area actions"));
 
     auto* drawingPanel = new QWidget(&dialog);
     auto* drawingRow = new QHBoxLayout(drawingPanel);
     drawingRow->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(drawingPanel);
-    drawingRow->addWidget(new QLabel("Check the suggested area or draw a rectangle.", &dialog), 1);
-    auto* finishDrawing = button(drawingRow, "Use this area");
-    auto* cancelDrawing = button(drawingRow, "Cancel selection");
+    drawingRow->addWidget(new QLabel(UILanguage::text("Check the suggested area or draw a rectangle."), &dialog), 1);
+    auto* finishDrawing = button(drawingRow, UILanguage::text("Use this area"));
+    auto* cancelDrawing = button(drawingRow, UILanguage::text("Cancel selection"));
     drawingPanel->hide();
 
     auto* footer = new QHBoxLayout;
     layout->addLayout(footer);
-    auto* advanced = button(footer, "More options");
+    auto* advanced = button(footer, UILanguage::text("More options"));
     auto* status = new QLabel(&dialog);
     status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     status->setWordWrap(true);
     footer->addWidget(status, 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    auto* apply = buttons->addButton("Apply to this video", QDialogButtonBox::AcceptRole);
+    auto* apply = buttons->addButton(UILanguage::text("Apply to this video"), QDialogButtonBox::AcceptRole);
     footer->addWidget(buttons);
-    apply->setToolTip("Save the final video ranges, motion mode and frozen areas for this source.");
+    apply->setToolTip(UILanguage::text("Save the final video ranges, motion mode and frozen areas for this source."));
 
     Time position = 0;
     Timeline* activeTrack = cutTrack;
@@ -697,7 +723,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     playback.setInterval(200);
     auto stopPlayback = [&] {
         playback.stop();
-        play->setText("Play");
+        play->setText(UILanguage::text("Play"));
     };
     struct Drawing {
         Range range;
@@ -708,8 +734,37 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         video->present(image, visible);
     });
 
+    Time span = duration, firstVisible = 0;
+    auto showWindow = [&](Time start) {
+        firstVisible = std::clamp<Time>(start, 0, duration - span);
+        const Time last = firstVisible + span;
+        cutTrack->setWindow(firstVisible, last);
+        motionTrack->setWindow(firstVisible, last);
+        visibleTimes->setText(span == duration ? QString() : rangeLabel({firstVisible, last}));
+        const QSignalBlocker block(pan);
+        pan->setVisible(span < duration);
+        if (span < duration) {
+            // Map the whole source into the scrollbar even for multi-hour recordings.
+            pan->setRange(0, 10000000);
+            auto page = qRound(10000000.0 * double(span) / double(duration));
+            pan->setPageStep(std::max(1, page));
+            pan->setSingleStep(std::max(1, page / 10));
+            pan->setValue(qRound(10000000.0 * double(firstVisible) / double(duration - span)));
+        }
+    };
+    QObject::connect(zoom, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
+        const Time spans[] = {duration, 60 * second, 10 * second, second};
+        if (index < 0 || index >= 4) return;
+        span = std::min(duration, spans[index]);
+        showWindow(position - span / 2);
+    });
+    QObject::connect(pan, &QScrollBar::valueChanged, &dialog, [&](int value) {
+        stopPlayback();
+        showWindow(std::llround(double(value) * double(duration - span) / 10000000.0));
+    });
     auto seek = [&](Time time) {
         position = std::clamp<Time>(time, 0, duration);
+        if (position < firstVisible || position > firstVisible + span) showWindow(position - span / 2);
         timeLabel->setText(stamp(position) + " / " + stamp(duration));
         cutTrack->position(position);
         motionTrack->position(position);
@@ -744,16 +799,18 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         const bool current=automaticRanges && analysisMasks==MotionMap::activeMasks(review);
         if (review.automatic) motionTrack->display(current ? *automaticRanges : std::vector<Range>{},false);
         else motionTrack->display(review.motion);
-        if (kept.empty()) cutStatus->setText("No video selected");
-        else if (kept.size() == 1 && kept.front() == Range{0, duration}) cutStatus->setText("Whole video");
-        else cutStatus->setText(QString("%1 kept · AAC audio").arg(qulonglong(kept.size())));
+        if (kept.empty()) cutStatus->setText(UILanguage::text("No video selected"));
+        else if (kept.size() == 1 && kept.front() == Range{0, duration}) cutStatus->setText(UILanguage::text("Whole video"));
+        else cutStatus->setText(UILanguage::text("%1 kept · AAC audio").arg(qulonglong(kept.size())));
         if (review.automatic) motionStatus->setText(current
-            ? QString("%1 detected at last export").arg(qulonglong(automaticRanges->size()))
-            : QStringLiteral("Detect during export"));
-        else if (review.motion.empty()) motionStatus->setText("Changes only");
-        else motionStatus->setText(QString("%1 marked").arg(qulonglong(review.motion.size())));
-        cutStatus->setToolTip("Green ranges appear in the final video, in source order, with their audio.");
-        motionStatus->setToolTip("Blue ranges keep the original moving image when they intersect the kept video.");
+            ? UILanguage::text("%1 detected at last export").arg(qulonglong(automaticRanges->size()))
+            : UILanguage::text("Detect during export"));
+        else if (review.motion.empty()) motionStatus->setText(UILanguage::text("Changes only"));
+        else motionStatus->setText(UILanguage::text("%1 marked").arg(qulonglong(review.motion.size())));
+        cutStatus->setToolTip(UILanguage::text("Green ranges appear in the final video, in source order, with their audio."));
+        motionStatus->setToolTip(UILanguage::text("Blue ranges keep the original moving image when they intersect the kept video."));
+        saveMarks->setEnabled(!review.output.empty() && !kept.empty());
+        resetMarks->setEnabled(!review.output.empty() || review.cutMode == MotionMap::CutMode::KeepOnly);
         apply->setEnabled(!kept.empty() && !drawing);
     };
     auto refreshFreezes = [&](int selected) {
@@ -761,7 +818,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         freezeEnabled->setChecked(review.freezeEnabled);
         freezeList->clear();
         for (const auto& freeze : review.freezes) freezeList->addItem(rangeLabel(freeze.range));
-        if (review.freezes.empty()) freezeList->addItem("No frozen areas");
+        if (review.freezes.empty()) freezeList->addItem(UILanguage::text("No frozen areas"));
         else freezeList->setCurrentIndex(std::clamp(selected, 0, int(review.freezes.size()) - 1));
         freezeList->setEnabled(!review.freezes.empty());
         freezeActions->setEnabled(!review.freezes.empty());
@@ -774,6 +831,30 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         motionMode->setCurrentIndex(review.automatic ? 0 : 1);
         refresh();
     };
+    const auto marksDir = QFileInfo(captureReport.isEmpty() ? source : captureReport).absolutePath();
+    auto replaceCuts = [&](std::vector<Range> marks, bool keep) {
+        activeTrack = cutTrack;
+        review.output = std::move(marks);
+        review.cutMode = keep ? MotionMap::CutMode::KeepOnly : MotionMap::CutMode::Exclude;
+        cutTrack->select(-1);
+        refreshModes();
+    };
+    QObject::connect(importMarks, &QPushButton::clicked, &dialog, [&] {
+        stopPlayback();
+        if (auto result = EditMarks::importDialog(&dialog, marksDir, duration)) {
+            replaceCuts(std::move(result->marks), result->keep);
+            seek(review.output.front().start);
+        }
+    });
+    QObject::connect(saveMarks, &QPushButton::clicked, &dialog, [&] {
+        stopPlayback();
+        EditMarks::saveDialog(&dialog, marksDir, source, review.output,
+                              review.cutMode == MotionMap::CutMode::KeepOnly, duration);
+    });
+    QObject::connect(resetMarks, &QPushButton::clicked, &dialog, [&] {
+        stopPlayback();
+        replaceCuts({}, false);
+    });
     cutTrack->seek = seek;
     motionTrack->seek = seek;
     cutTrack->activated = [&] { activeTrack = cutTrack; };
@@ -804,7 +885,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         if (playback.isActive()) { stopPlayback(); return; }
         if (position == duration) seek(0);
         playback.start();
-        play->setText("Pause");
+        play->setText(UILanguage::text("Pause"));
     };
     auto step = [&](Time distance) {
         if (!drawing) seek(std::clamp(position + distance, Time(0), Time(duration)));
@@ -829,10 +910,11 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     };
     auto configureRanges = [&](QPushButton* control, Timeline* timeline, const std::vector<Range>& ranges) {
         auto* menu = new QMenu(control);
-        auto* add = menu->addAction("Add by time…");
-        auto* edit = menu->addAction("Edit selected bounds…");
-        auto* remove = menu->addAction("Remove selected range");
-        auto* clear = menu->addAction("Clear ranges");
+        auto* add = menu->addAction(UILanguage::text("Add by time…"));
+        auto* edit = menu->addAction(UILanguage::text("Edit selected bounds…"));
+        auto* remove = menu->addAction(UILanguage::text("Remove selected range"));
+        auto* clear = menu->addAction(UILanguage::text("Clear ranges"));
+        clear->setVisible(timeline != cutTrack);
         control->setMenu(menu);
         const auto* rangeList = &ranges;
         QObject::connect(menu, &QMenu::aboutToShow, &dialog, [&, timeline, edit, remove, clear, rangeList] {
@@ -843,19 +925,19 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         });
         QObject::connect(add, &QAction::triggered, &dialog, [&, timeline] {
             stopPlayback();
-            if (const auto range = editRange(&dialog, "Add range", initialRange(), duration, position))
+            if (const auto range = editRange(&dialog, UILanguage::text("Add range"), initialRange(), duration, position))
                 timeline->store(*range);
         });
         QObject::connect(edit, &QAction::triggered, &dialog, [&, timeline] {
             stopPlayback();
             if (const auto initial = timeline->selectedRange()) {
-                const auto range = editRange(&dialog, "Edit range bounds", *initial, duration, position);
+                const auto range = editRange(&dialog, UILanguage::text("Edit range bounds"), *initial, duration, position);
                 if (range) timeline->store(*range, timeline->selected());
             }
         });
         QObject::connect(remove, &QAction::triggered, &dialog, [timeline] { timeline->remove(); });
         QObject::connect(clear, &QAction::triggered, &dialog, [&, timeline] {
-            if (QMessageBox::question(&dialog, "Clear ranges", "Remove all ranges on this timeline?") == QMessageBox::Yes)
+            if (QMessageBox::question(&dialog, UILanguage::text("Clear ranges"), UILanguage::text("Remove all ranges on this timeline?")) == QMessageBox::Yes)
                 timeline->clear();
         });
     };
@@ -865,6 +947,8 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto setDrawing = [&](bool active) {
         controlPanel->setEnabled(!active);
         tracks->setEnabled(!active);
+        zoom->setEnabled(!active);
+        pan->setEnabled(!active);
         freezePanel->setVisible(!active);
         advanced->setEnabled(!active);
         drawingPanel->setVisible(active);
@@ -898,7 +982,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     QObject::connect(freezeAdd, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
         const auto initial = activeTrack->selectedRange().value_or(initialRange());
-        if (const auto range = editRange(&dialog, "Freeze area interval", initial, duration, position))
+        if (const auto range = editRange(&dialog, UILanguage::text("Freeze area interval"), initial, duration, position))
             beginDrawing(*range, -1);
     });
     QObject::connect(finishDrawing, &QPushButton::clicked, &dialog, [&] {
@@ -919,15 +1003,15 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     QObject::connect(cancelDrawing, &QPushButton::clicked, &dialog, leaveDrawing);
     auto* freezeMenu = new QMenu(freezeActions);
     freezeActions->setMenu(freezeMenu);
-    auto* editFreeze = freezeMenu->addAction("Edit interval…");
-    auto* redrawFreeze = freezeMenu->addAction("Redraw area");
-    auto* removeFreeze = freezeMenu->addAction("Remove area");
+    auto* editFreeze = freezeMenu->addAction(UILanguage::text("Edit interval…"));
+    auto* redrawFreeze = freezeMenu->addAction(UILanguage::text("Redraw area"));
+    auto* removeFreeze = freezeMenu->addAction(UILanguage::text("Remove area"));
     QObject::connect(editFreeze, &QAction::triggered, &dialog, [&] {
         const int index = freezeList->currentIndex();
         if (index < 0 || index >= int(review.freezes.size())) return;
         stopPlayback();
         auto& freeze = review.freezes[index];
-        if (const auto range = editRange(&dialog, "Freeze area interval", freeze.range, duration, position)) {
+        if (const auto range = editRange(&dialog, UILanguage::text("Freeze area interval"), freeze.range, duration, position)) {
             freeze.range = *range;
             refreshFreezes(index);
             seek(range->start);
@@ -947,27 +1031,27 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         seek(position);
     });
 
-    double minimumStill = double(ASEScreen::defaultStillUs) / second;
+    double minimumStill = 0.65;
     int motionTolerance = 16;
     auto* options = new QMenu(advanced);
     advanced->setMenu(options);
-    auto* detectionOptions = options->addAction("Motion detection settings…");
-    auto* importMotion = options->addAction("Import motion ranges…");
-    auto* exportMotion = options->addAction("Export motion ranges…");
+    auto* detectionOptions = options->addAction(UILanguage::text("Motion detection settings…"));
+    auto* importMotion = options->addAction(UILanguage::text("Import motion ranges…"));
+    auto* exportMotion = options->addAction(UILanguage::text("Export motion ranges…"));
     QObject::connect(detectionOptions, &QAction::triggered, &dialog, [&] {
         stopPlayback();
         QDialog optionsDialog(&dialog);
-        optionsDialog.setWindowTitle("Motion detection settings");
+        optionsDialog.setWindowTitle(UILanguage::text("Motion detection settings"));
         auto* form = new QFormLayout(&optionsDialog);
         auto* minimum = new QDoubleSpinBox(&optionsDialog);
-        minimum->setRange(0.1, 120);
+        minimum->setRange(0.1, 5);
         minimum->setValue(minimumStill);
-        minimum->setSuffix(" s");
-        form->addRow("Minimum time for a still", minimum);
+        minimum->setSuffix(UILanguage::text(" s"));
+        form->addRow(UILanguage::text("Minimum duration of continuous video"), minimum);
         auto* tolerance = new QSpinBox(&optionsDialog);
         tolerance->setRange(1, 63);
         tolerance->setValue(motionTolerance);
-        form->addRow("Motion tolerance", tolerance);
+        form->addRow(UILanguage::text("Motion tolerance"), tolerance);
         auto* ok = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &optionsDialog);
         form->addRow(ok);
         QObject::connect(ok, &QDialogButtonBox::accepted, &optionsDialog, &QDialog::accept);
@@ -979,53 +1063,53 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     });
     QObject::connect(importMotion, &QAction::triggered, &dialog, [&] {
         stopPlayback();
-        const auto name = QFileDialog::getOpenFileName(&dialog, "Import motion ranges", suggestedMap,
-                                                      "Saved motion ranges (*.json)");
+        const auto name = QFileDialog::getOpenFileName(&dialog, UILanguage::text("Import motion ranges"), suggestedMap,
+                                                      UILanguage::text("Saved motion ranges (*.json)"));
         if (name.isEmpty()) return;
         try {
             QJsonObject oldRoi;
             auto ranges = MotionMap::load(name, sourceId, &oldRoi, false);
-            if (oldRoi != roi && QMessageBox::question(&dialog, "Changed analysis areas",
-                    "Load the motion ranges for review with the current analysis areas?") != QMessageBox::Yes)
+            if (oldRoi != roi && QMessageBox::question(&dialog, UILanguage::text("Changed analysis areas"),
+                    UILanguage::text("Load the motion ranges for review with the current analysis areas?")) != QMessageBox::Yes)
                 return;
             review.motion = std::move(ranges);
             review.automatic = false;
             motionTrack->select(-1);
             activeTrack = motionTrack;
             refreshModes();
-            status->setText("Motion ranges imported.");
+            status->setText(UILanguage::text("Motion ranges imported."));
         } catch (const std::exception& error) {
-            QMessageBox::warning(&dialog, "Import motion ranges", QString::fromUtf8(error.what()));
+            QMessageBox::warning(&dialog, UILanguage::text("Import motion ranges"), UILanguage::message(QString::fromUtf8(error.what())));
         }
     });
     QObject::connect(exportMotion, &QAction::triggered, &dialog, [&] {
         stopPlayback();
         if (review.automatic) {
-            QMessageBox::information(&dialog, "Export motion ranges",
-                "Switch Original motion to Use marked ranges to export a manual motion map.");
+            QMessageBox::information(&dialog, UILanguage::text("Export motion ranges"),
+                UILanguage::text("Switch Original motion to Use marked ranges to export a manual motion map."));
             return;
         }
-        const auto path = QFileDialog::getSaveFileName(&dialog, "Export motion ranges", suggestedMap,
-                                                       "Saved motion ranges (*.json)");
+        const auto path = QFileDialog::getSaveFileName(&dialog, UILanguage::text("Export motion ranges"), suggestedMap,
+                                                       UILanguage::text("Saved motion ranges (*.json)"));
         if (path.isEmpty()) return;
         const QString base = QFileInfo(path).fileName();
         if (base != "motion-intervals.json" && !base.endsWith(".motion-intervals.json")) {
-            QMessageBox::warning(&dialog, "Export motion ranges",
-                                 "Use motion-intervals.json or a name ending in .motion-intervals.json.");
+            QMessageBox::warning(&dialog, UILanguage::text("Export motion ranges"),
+                                 UILanguage::text("Use motion-intervals.json or a name ending in .motion-intervals.json."));
             return;
         }
         if (MotionMap::identity(source, duration) != sourceId || !MotionMap::save(path, sourceId, roi, review.motion))
-            QMessageBox::warning(&dialog, "Export motion ranges", "Cannot export the motion ranges. Check the source and destination.");
+            QMessageBox::warning(&dialog, UILanguage::text("Export motion ranges"), UILanguage::text("Cannot export the motion ranges. Check the source and destination."));
     });
     QObject::connect(scan, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
-        if (!review.motion.empty() && QMessageBox::question(&dialog, "Find motion",
-                "Replace the marked motion ranges with new suggestions?") != QMessageBox::Yes)
+        if (!review.motion.empty() && QMessageBox::question(&dialog, UILanguage::text("Find motion"),
+                UILanguage::text("Replace the marked motion ranges with new suggestions?")) != QMessageBox::Yes)
             return;
         QString error;
         std::vector<Range> found;
         if (!autoScan(&dialog, source, mapped, duration, std::llround(minimumStill * second), motionTolerance, review, found, error)) {
-            status->setText(error);
+            status->setText(UILanguage::message(error));
             return;
         }
         review.motion = std::move(found);
@@ -1033,7 +1117,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         activeTrack = motionTrack;
         motionTrack->select(-1);
         refreshModes();
-        status->setText("Inspect the suggested ranges before applying.");
+        status->setText(UILanguage::text("Inspect the suggested ranges before applying."));
     });
 
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -1041,11 +1125,11 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         stopPlayback();
         if (drawing || MotionMap::keptRanges(review, duration).empty()) return;
         if (MotionMap::identity(source, duration) != sourceId) {
-            QMessageBox::warning(&dialog, "Motion Review", "The source changed. Reopen Motion Review before applying.");
+            QMessageBox::warning(&dialog, UILanguage::text("Motion Review"), UILanguage::text("The source changed. Reopen Motion Review before applying."));
             return;
         }
         if (!MotionMap::saveReview(suggestedMap, sourceId, roi, review)) {
-            QMessageBox::warning(&dialog, "Motion Review", "Cannot save the review for this video.");
+            QMessageBox::warning(&dialog, UILanguage::text("Motion Review"), UILanguage::text("Cannot save the review for this video."));
             return;
         }
         dialog.accept();
@@ -1063,14 +1147,14 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
             if (!stored.frameSize.isEmpty() && stored.frameSize != frameSize)
                 throw std::runtime_error("Saved review dimensions differ from the source");
             if (oldRoi != roi) {
-                status->setText("Analysis areas changed. Review the motion ranges before applying.");
-                QMessageBox::information(&dialog, "Changed analysis areas", status->text());
+                status->setText(UILanguage::text("Analysis areas changed. Review the motion ranges before applying."));
+                QMessageBox::information(&dialog, UILanguage::text("Changed analysis areas"), status->text());
             }
             stored.frameSize = frameSize;
             review = std::move(stored);
         } catch (const std::exception& error) {
-            status->setText("Saved review unavailable. Applying will replace it.");
-            QMessageBox::warning(&dialog, "Motion Review", QString::fromUtf8(error.what()));
+            status->setText(UILanguage::text("Saved review unavailable. Applying will replace it."));
+            QMessageBox::warning(&dialog, UILanguage::text("Motion Review"), UILanguage::message(QString::fromUtf8(error.what())));
         }
     }
 

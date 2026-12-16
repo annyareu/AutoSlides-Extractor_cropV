@@ -2,6 +2,7 @@
 // B-frame GOPs are retained whole, with original PTS/DTS and VCL NAL bytes.
 // Sparse stills occupy existing decode-time slots. No full-video re-encode.
 #include "smartcopyexporter.h"
+#include "screencapture.h"
 #include "muxclock.h"
 #include "isobmffclock.h"
 #include "hardwaredecoder.h"
@@ -220,7 +221,7 @@ const char* profileName(int profile){
 struct StillEncoder {
     Codec codec;Frame frame;Packet packet;Sws sws{nullptr,sws_freeContext};
     int cached=-1;int width=0,height=0;
-    StillEncoder(const AVStream* v,int crf){
+    StillEncoder(const AVStream* v,int crf,bool screen){
         const auto* p=v->codecpar;
         const AVCodec* enc=avcodec_find_encoder_by_name("libx264");
         require(enc,"Smart Copy needs libx264");
@@ -230,18 +231,20 @@ struct StillEncoder {
         codec->width=width;codec->height=height;codec->pix_fmt=AV_PIX_FMT_YUV420P;
         codec->time_base=v->time_base;
         codec->framerate=v->avg_frame_rate.num>0&&v->avg_frame_rate.den>0?v->avg_frame_rate:AVRational{25,1};
-        codec->sample_aspect_ratio={1,1};codec->thread_count=1;codec->gop_size=1;codec->max_b_frames=0;
+        codec->sample_aspect_ratio={1,1};codec->thread_count=1;codec->gop_size=screen?90:1;codec->max_b_frames=0;
         const auto color=ASEColor::parameters(p);
         require(color.supported,"Unsupported SDR color matrix or HDR transfer");
         codec->color_range=color.range;codec->colorspace=color.space;
         codec->color_primaries=p->color_primaries;codec->color_trc=p->color_trc;
         codec->chroma_sample_location=p->chroma_location;
-        avCheck(av_opt_set(codec->priv_data,"preset","medium",0),"Set x264 preset");
+        avCheck(av_opt_set(codec->priv_data,"preset",screen?"veryfast":"medium",0),"Set x264 preset");
         avCheck(av_opt_set(codec->priv_data,"tune","zerolatency",0),"Set x264 low-delay mode");
         avCheck(av_opt_set(codec->priv_data,"profile",profileName(p->profile),0),"Set x264 profile");
         avCheck(av_opt_set_double(codec->priv_data,"crf",crf,0),"Set CRF");
-        avCheck(av_opt_set(codec->priv_data,"x264-params",
-            "keyint=1:min-keyint=1:scenecut=0:bframes=0:repeat-headers=1:annexb=0:open-gop=0",0),
+        if(screen)avCheck(av_opt_set_int(codec->priv_data,"forced-idr",1,0),"Enable independent screen transitions");
+        avCheck(av_opt_set(codec->priv_data,"x264-params",screen
+            ? "keyint=90:min-keyint=1:scenecut=0:bframes=0:repeat-headers=1:annexb=0:open-gop=0"
+            : "keyint=1:min-keyint=1:scenecut=0:bframes=0:repeat-headers=1:annexb=0:open-gop=0",0),
             "Set closed IDR encoding");
         avCheck(avcodec_open2(codec.get(),enc,nullptr),"Open still encoder");
         frame->width=width;frame->height=height;frame->format=AV_PIX_FMT_YUV420P;
@@ -252,22 +255,25 @@ struct StillEncoder {
         require(bool(sws),"Cannot convert still image");
         require(ASEColor::toYuv(sws.get(),color),"Cannot configure still color conversion");
     }
-    QByteArray encode(const QString& file,int index,Time pts){
+    QByteArray encode(const QString& file,int index,Time pts,const cv::Mat* source,
+                      bool independent,bool& key){
         if(cached!=index){
-            const auto im=ImageIOHelper::imreadUnicode(file);
+            const auto im=source?*source:ImageIOHelper::imreadUnicode(file);
             require(!im.empty()&&im.cols==width&&im.rows==height,"Smart Copy requires full-size, uncropped slide images");
             avCheck(av_frame_make_writable(frame.get()),"Prepare still frame");
             const uint8_t* data[4]={im.data,nullptr,nullptr,nullptr};int stride[4]={int(im.step),0,0,0};
             require(sws_scale(sws.get(),data,stride,0,height,frame->data,frame->linesize)==height,"Convert still");
             cached=index;
         }
-        frame->pts=pts;frame->pict_type=AV_PICTURE_TYPE_I;
+        frame->pts=pts;frame->pict_type=independent?AV_PICTURE_TYPE_I:AV_PICTURE_TYPE_NONE;
         avCheck(avcodec_send_frame(codec.get(),frame.get()),"Send still frame");
         av_packet_unref(packet.get());
-        avCheck(avcodec_receive_packet(codec.get(),packet.get()),"Receive immediate IDR");
+        avCheck(avcodec_receive_packet(codec.get(),packet.get()),"Receive low-delay frame");
         require(packet->pts==pts,"Still encoder changed PTS");
         const auto n=avccNals(packet->data,packet->size);
-        require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Still lacks independent AVC headers");
+        key=hasType(n,5);
+        require(key?(hasType(n,7)&&hasType(n,8)):(!independent&&hasType(n,1)),
+                "Missing AVC picture or independent transition headers");
         QByteArray result(reinterpret_cast<const char*>(packet->data),packet->size);
         av_packet_unref(packet.get());
         require(avcodec_receive_packet(codec.get(),packet.get())==AVERROR(EAGAIN),"Still encoder buffered extra packets");
@@ -320,7 +326,7 @@ QString SmartCopyExporter::validateRetainedSlides(const TimelineData& timeline, 
 }
 
 VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const QString& outputPath,
-    const VideoExportOptions& options,const VideoExporter::ProgressFn& progress)
+    const VideoExportOptions& options,const VideoExporter::ProgressFn& progress,ScreenCapture* screen)
 {
     VideoExportResult result;
     bool cancelled=false;
@@ -348,6 +354,8 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                          "Only one H.264 video and optional AAC audio streams supported");
         }
         require(vi>=0,"No source video");
+        if(screen)require(in->nb_streams==1 || !options.audioSourcePath.isEmpty(),
+                          "Direct copy requires original size and original audio.");
         AVStream* v=in->streams[vi];const auto* p=v->codecpar;
         const AVRational tb=v->time_base,us{1,1000000};const Time duration=v->duration;
         require(p->codec_id==AV_CODEC_ID_H264&&p->codec_tag==MKTAG('a','v','c','1')&&
@@ -372,7 +380,12 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         AnalysisRegions regions;
         require(AnalysisRegions::load(slidesDir,regions),"Invalid analysis regions");
         std::vector<MotionPlan::Range> marks;
-        if(!options.autoMotion){
+        if(screen){
+            require(!options.autoMotion && !screen->trimmed && screen->identity==id &&
+                !(screen->review.freezeEnabled && !screen->review.freezes.empty()),
+                "Direct video copy requires unchanged source, frame area and timing");
+            marks=screen->streams;
+        }else if(!options.autoMotion){
             const QString map=options.motionMapPath.isEmpty()?MotionMap::preferred(source,slidesDir):options.motionMapPath;
             QJsonObject oldRoi;
             if(!QFileInfo::exists(map)){result.errorCode="motion_map_missing";throw std::runtime_error("Cannot open motion-intervals.json: not found");}
@@ -400,20 +413,35 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             av_packet_unref(packet.get());
         }
         require(ret==AVERROR_EOF,"Source packet scan failed");
-        const auto slideError = validateRetainedSlides(timeline, slidesDir);
-        if (!slideError.isEmpty()) throw std::runtime_error(slideError.toStdString());
         QStringList images;
         std::map<Time,int> slideTimes;
-        for(const auto& segment:VideoExporter::buildSegments(timeline,slidesDir)){
-            if(segment.file.isEmpty())continue;
-            require(QFileInfo(segment.file).fileName()==segment.file&&!segment.file.contains('/')&&!segment.file.contains('\\'),
-                    "Unsafe slide name in timeline");
-            require(std::isfinite(segment.start),"Invalid slide timestamp");
-            const Time t=std::max<Time>(0,av_rescale_q(std::llround(segment.start*1e6),us,tb));
-            if(t>=duration)continue;
-            int index=images.indexOf(segment.file);
-            if(index<0){index=int(images.size());images.append(segment.file);}
-            slideTimes[t]=index;
+        if(screen){
+            // Screen decisions refer to decoded source timestamps. No JPEG
+            // is required, including after a rename, deletion or dedup pass.
+            int index=0;
+            for(const auto& frame:screen->frames){
+                const Time t=av_rescale_q(frame.source,us,tb);
+                require(frame.source==frame.output && t>=0 && t<duration &&
+                        slideTimes.emplace(t,index++).second,"Invalid screen capture clock");
+            }
+            require(slideTimes.count(0),"Missing initial screen capture");
+            size_t matched=0;
+            for(const auto& stamp:stamps)matched+=slideTimes.count(stamp.pts);
+            require(matched==slideTimes.size(),"Screen timestamps differ from source packets");
+        }else{
+            const auto slideError = validateRetainedSlides(timeline, slidesDir);
+            if (!slideError.isEmpty()) throw std::runtime_error(slideError.toStdString());
+            for(const auto& segment:VideoExporter::buildSegments(timeline,slidesDir)){
+                if(segment.file.isEmpty())continue;
+                require(QFileInfo(segment.file).fileName()==segment.file&&!segment.file.contains('/')&&!segment.file.contains('\\'),
+                        "Unsafe slide name in timeline");
+                require(std::isfinite(segment.start),"Invalid slide timestamp");
+                const Time t=std::max<Time>(0,av_rescale_q(std::llround(segment.start*1e6),us,tb));
+                if(t>=duration)continue;
+                int index=images.indexOf(segment.file);
+                if(index<0){index=int(images.size());images.append(segment.file);}
+                slideTimes[t]=index;
+            }
         }
         require(!stamps.empty(),"Source contains no video packets");
         const bool switching=sourceState.switched;
@@ -466,12 +494,13 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             result.warnings<<QString("Automatic unreviewed content scan: %1 frames, %2 retained intervals (CPU).").arg(count).arg(marks.size());
         }
         for(auto r:marks){
-            const Time a=std::max<Time>(0,av_rescale_q_rnd(r.start,us,tb,AV_ROUND_DOWN));
-            const Time b=std::min<Time>(duration,av_rescale_q_rnd(r.end,us,tb,AV_ROUND_UP));
+            const Time a=std::max<Time>(0,av_rescale_q_rnd(r.start,us,tb,screen?AV_ROUND_NEAR_INF:AV_ROUND_DOWN));
+            const Time b=std::min<Time>(duration,av_rescale_q_rnd(r.end,us,tb,screen?AV_ROUND_NEAR_INF:AV_ROUND_UP));
             if(a<b)keep.push_back({a,b});
         }
-        const auto plan=SmartPlan::build(stamps,duration,keep,slideTimes,
-                                        Time(options.repeatSeconds)*tb.den);
+        const auto plan=SmartPlan::build(stamps,duration,keep,std::move(slideTimes),
+                                        screen?0:Time(options.repeatSeconds)*tb.den,screen!=nullptr);
+        if(screen)require(!plan.copied.empty(),"No complete independent group of frames inside the video insert");
         report(.1);
         // Keep the requested output untouched until packet and clock validation succeeds.
         VideoExportTarget target(outputPath);
@@ -493,7 +522,7 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         }
         std::unique_ptr<StillEncoder> still;
         if(std::any_of(plan.entries.begin(),plan.entries.end(),[](auto e){return !e.copy;}))
-            still=std::make_unique<StillEncoder>(v,options.crf);
+            still=std::make_unique<StillEncoder>(v,options.crf,screen!=nullptr);
         avCheck(avio_open(&out.p->pb,stagedPath.toUtf8().constData(),AVIO_FLAG_WRITE),"Open temporary MP4");
         AVDictionary* mux=nullptr;
         av_dict_set(&mux,"use_editlist","1",0);
@@ -508,46 +537,66 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         Packet encoded(av_packet_alloc());require(bool(encoded),"Cannot allocate output packet");
         size_t k=0,frameIndex=0;
         ParameterState copyState(params);
-        while((ret=av_read_frame(input.get(),packet.get()))>=0){
-            const unsigned stream=unsigned(packet->stream_index);
-            require(stream<original.size(),"Unexpected stream");
-            if(int(stream)!=vi){
-                original[stream]->audio(*packet);
-                packet->pos=-1;avCheck(av_interleaved_write_frame(out.p,packet.get()),"Copy original audio");
-            }else{
-                require(frameIndex<stamps.size(),"Source grew during scan");
-                const auto stamp=stamps[frameIndex++];
-                const auto n=avccNals(packet->data,packet->size);
-                copyState.inspect(n);
-                require(packet->pts==stamp.pts&&packet->dts==stamp.dts&&packet->duration==stamp.duration,
-                        "Source timestamps changed");
-                if(k<plan.entries.size()&&packet->dts==plan.entries[k].dts){
-                    const auto e=plan.entries[k++];
-                    QByteArray bytes;
-                    if(e.copy){
-                        original[stream]->video(*packet,n,switching?&copyState:nullptr);
-                        // Restore the configuration active in THIS source GOP,
-                        // even when an earlier GOP was replaced by stills.
-                        if(stamp.idr)bytes=copyState.headers();
-                        bytes.append(reinterpret_cast<const char*>(packet->data),packet->size);
-                    }else{
-                        bytes=still->encode(QDir(slidesDir).filePath(images.at(e.slide)),e.slide,e.pts);
+        // A second demuxer provides original packets while render() advances
+        // in presentation order. Stop only when the next selected screen image
+        // is needed. No intermediate JPEGs or unbounded raw-frame cache.
+        auto muxUntilNextImage=[&](const cv::Mat* image,size_t index){
+            while(k==plan.entries.size() || !screen || plan.entries[k].copy ||
+                      size_t(plan.entries[k].slide)==index){
+                ret=av_read_frame(input.get(),packet.get());
+                if(ret<0)break;
+                const unsigned stream=unsigned(packet->stream_index);
+                require(stream<original.size(),"Unexpected stream");
+                if(int(stream)!=vi){
+                    original[stream]->audio(*packet);
+                    packet->pos=-1;avCheck(av_interleaved_write_frame(out.p,packet.get()),"Copy original audio");
+                }else{
+                    require(frameIndex<stamps.size(),"Source grew during scan");
+                    const auto stamp=stamps[frameIndex++];
+                    const auto n=avccNals(packet->data,packet->size);
+                    copyState.inspect(n);
+                    require(packet->pts==stamp.pts&&packet->dts==stamp.dts&&packet->duration==stamp.duration,
+                            "Source timestamps changed");
+                    if(k<plan.entries.size()&&packet->dts==plan.entries[k].dts){
+                        const auto e=plan.entries[k++];
+                        QByteArray bytes;
+                        bool key=false;
+                        if(e.copy){
+                            original[stream]->video(*packet,n,switching?&copyState:nullptr);
+                            // Restore the configuration active in THIS source GOP,
+                            // even when an earlier GOP was replaced by stills.
+                            if(stamp.idr)bytes=copyState.headers();
+                            bytes.append(reinterpret_cast<const char*>(packet->data),packet->size);
+                        }else{
+                            const bool independent=!screen || k==1 || plan.entries[k-2].copy;
+                            const auto file=screen ? QString() : QDir(slidesDir).filePath(images.at(e.slide));
+                            bytes=still->encode(file,e.slide,e.pts,image,independent,key);
+                        }
+                        av_packet_unref(encoded.get());
+                        require(bytes.size()<=std::numeric_limits<int>::max(),"Oversized packet");
+                        avCheck(av_new_packet(encoded.get(),int(bytes.size())),"Allocate video packet");
+                        std::memcpy(encoded->data,bytes.constData(),size_t(bytes.size()));
+                        if(e.copy)avCheck(av_packet_copy_props(encoded.get(),packet.get()),"Copy video packet properties");
+                        else if(key)encoded->flags=AV_PKT_FLAG_KEY;
+                        encoded->pts=e.pts;encoded->dts=e.dts;
+                        encoded->duration=(!e.copy&&k==plan.entries.size())?duration-e.pts:e.duration;
+                        encoded->stream_index=vi;encoded->pos=-1;
+                        avCheck(av_interleaved_write_frame(out.p,encoded.get()),"Write hybrid video");
                     }
-                    av_packet_unref(encoded.get());
-                    require(bytes.size()<=std::numeric_limits<int>::max(),"Oversized packet");
-                    avCheck(av_new_packet(encoded.get(),int(bytes.size())),"Allocate video packet");
-                    std::memcpy(encoded->data,bytes.constData(),size_t(bytes.size()));
-                    if(e.copy)avCheck(av_packet_copy_props(encoded.get(),packet.get()),"Copy video packet properties");
-                    else encoded->flags=AV_PKT_FLAG_KEY;
-                    encoded->pts=e.pts;encoded->dts=e.dts;
-                    encoded->duration=(!e.copy&&k==plan.entries.size())?duration-e.pts:e.duration;
-                    encoded->stream_index=vi;encoded->pos=-1;
-                    avCheck(av_interleaved_write_frame(out.p,encoded.get()),"Write hybrid video");
+                    if(frameIndex%256==0)report(.1+.65*double(frameIndex)/stamps.size());
                 }
-                if(frameIndex%256==0)report(.1+.65*double(frameIndex)/stamps.size());
+                av_packet_unref(packet.get());
             }
-            av_packet_unref(packet.get());
-        }
+        };
+        if(screen && still){
+            const VideoExporter::ProgressFn poll=[&](double){
+                report(.1+.65*double(frameIndex)/stamps.size());
+                return true;
+            };
+            screen->render(source,[&](const cv::Mat& image,size_t index){
+                if(k<plan.entries.size())muxUntilNextImage(&image,index);
+            },poll);
+        }else muxUntilNextImage(nullptr,0);
         require(ret==AVERROR_EOF&&k==plan.entries.size()&&frameIndex==stamps.size(),"Incomplete source copy");
         avCheck(av_write_trailer(out.p),"Finalize MP4");avCheck(avio_closep(&out.p->pb),"Close MP4");
         input.reset();report(.75);
@@ -574,10 +623,11 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                 const auto e=plan.entries[k++];
                 require(packet->pts==e.pts&&packet->dts==e.dts,"Output video PTS/DTS changed");
                 const auto n=avccNals(packet->data,packet->size);
-                if(switching)verifiedState.inspect(n,true);
+                if(switching || screen)verifiedState.inspect(n,true);
                 if(e.copy)finalHashes[stream]->video(*packet,n,switching?&verifiedState:nullptr);
-                else require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Output still missing independent headers");
-                if(k%256==0)report(.75+(switching?.12:.24)*double(k)/plan.entries.size());
+                else if(!screen || k==1 || plan.entries[k-2].copy)
+                    require(hasType(n,5)&&hasType(n,7)&&hasType(n,8),"Output still missing independent headers");
+                if(k%256==0)report(.75+((switching || screen)?.12:.24)*double(k)/plan.entries.size());
             }else finalHashes[stream]->audio(*packet);
             av_packet_unref(packet.get());
         }
@@ -588,10 +638,10 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
             if(check->streams[i]->start_time!=in->streams[i]->start_time||check->streams[i]->duration!=in->streams[i]->duration)throw std::runtime_error(QString("Copied audio stream clock differs: source %1/%2, result %3/%4").arg(in->streams[i]->start_time).arg(in->streams[i]->duration).arg(check->streams[i]->start_time).arg(check->streams[i]->duration).toStdString());
         }
         check.reset();
-        if(switching){
+        if(switching || screen){
             std::vector<Time> pts;for(const auto& e:plan.entries)pts.push_back(e.pts);
             verifyDecodedClock(stagedPath,pts,p->width,p->height,tb,[&](double f){report(.87+.12*f);return true;});
-            result.warnings<<QStringLiteral("Independent IDR parameter-set changes preserved; active headers, coded packets and full output decode verified.");
+            if(!screen)result.warnings<<QStringLiteral("Independent IDR parameter-set changes preserved; active headers, coded packets and full output decode verified.");
         }
         require(MotionMap::identity(source,id.value("durationUs").toInteger())==id,"Source changed during export");
         report(.99);
@@ -599,9 +649,17 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
         if(!target.publish(result.outputPath,publishError))throw std::runtime_error(publishError.toStdString());
         result.ok=true;result.frames=int(plan.entries.size());result.durationSeconds=duration*av_q2d(tb);
         result.audioInfo=in->nb_streams>1?QStringLiteral("copied (AAC, all tracks)"):QStringLiteral("none");
-        result.warnings<<QString("Smart Copy: %1 original video packets retained; ranges expanded to complete IDR GOPs. Packet content and PTS/DTS verified.")
-            .arg(original[vi]->count);
-        result.warnings<<QStringLiteral("Experimental AVC3 output: decoded-pixel equality and player compatibility must be tested separately.");
+        if(screen){
+            screen->copiedFrames=original[vi]->count;
+            for(const auto& r:plan.copied)
+                screen->copied.push_back({av_rescale_q(r.start,tb,us),av_rescale_q(r.end,tb,us)});
+            result.warnings<<QString("Video inserts: %1 frames copied directly, %2 encoded frames in the rest of the video.")
+                .arg(screen->copiedFrames).arg(result.frames-screen->copiedFrames);
+        }else{
+            result.warnings<<QString("Smart Copy: %1 original video packets retained; ranges expanded to complete IDR GOPs. Packet content and PTS/DTS verified.")
+                .arg(original[vi]->count);
+            result.warnings<<QStringLiteral("Experimental AVC3 output: decoded-pixel equality and player compatibility must be tested separately.");
+        }
         if(progress)progress(1.); // already committed; ignore a late cancel
     }catch(const std::exception& e){result.error=QString::fromUtf8(e.what());result.cancelled=cancelled;}
     return result;

@@ -376,6 +376,8 @@ jobs:
           if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Copy-Item $exeSrc "$pkg/AutoSlidesExtractor.exe"
+          New-Item -ItemType Directory -Force -Path "$pkg/translations" | Out-Null
+          Copy-Item translations/ru.json "$pkg/translations/ru.json"
           Set-Content -LiteralPath "$pkg/portable.mode" -Value "portable" -Encoding ascii
           $exe = (Resolve-Path "$pkg/AutoSlidesExtractor.exe").Path
 
@@ -686,7 +688,7 @@ jobs:
             if ($parts.Length -eq 1) {
               $ok = ($rel -in $allowedRoot -or $f.Extension -eq '.dll')
             } elseif ($parts.Length -eq 2) {
-              $ok = (($parts[0] -in $pluginDirs -and $f.Extension -eq '.dll') -or $rel -in $allowedLicenses)
+              $ok = (($parts[0] -in $pluginDirs -and $f.Extension -eq '.dll') -or $rel -in $allowedLicenses -or $rel -eq 'translations/ru.json')
             }
             if (-not $ok) { throw "Unexpected or developer-only file in end-user package: $rel" }
           }

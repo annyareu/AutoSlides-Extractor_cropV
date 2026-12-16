@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "styledslider.h"
 #include <QPainter>
 #include <QMouseEvent>
@@ -138,13 +139,13 @@ void StyledSlider::paintEvent(QPaintEvent* /*event*/)
     // "Delete" label on left zone
     if (leftZoneRect.width() > 10) {
         QRect labelRect(leftZoneRect.left(), labelY, leftZoneRect.width(), labelH);
-        painter.drawText(labelRect, Qt::AlignCenter | Qt::AlignBottom, "Delete");
+        painter.drawText(labelRect, Qt::AlignCenter | Qt::AlignBottom, UILanguage::text("Delete"));
     }
 
     // "Keep" label on right zone
     if (rightZoneRect.width() > 10) {
         QRect labelRect(rightZoneRect.left(), labelY, rightZoneRect.width(), labelH);
-        painter.drawText(labelRect, Qt::AlignCenter | Qt::AlignBottom, "Keep");
+        painter.drawText(labelRect, Qt::AlignCenter | Qt::AlignBottom, UILanguage::text("Keep"));
     }
 
     // Draw handle

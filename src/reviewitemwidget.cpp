@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "reviewitemwidget.h"
 #include <QHBoxLayout>
 #include <QMouseEvent>
@@ -25,16 +26,16 @@ ReviewItemWidget::ReviewItemWidget(const TrashEntry& entry,
     refreshThumbnail();
 
     m_nameLabel->setText(QString("#%1").arg(entry.slideIndex));
-    m_methodLabel->setText(QString("Removed · %1").arg(entry.getCategoryDisplayName()));
+    m_methodLabel->setText(UILanguage::text("Removed · %1").arg(UILanguage::text(entry.getCategoryDisplayName())));
     m_methodLabel->setStyleSheet("QLabel { color: #d32f2f; font-size: 12px; }");
 
-    QString tooltip = QString("Video: %1\nSlide: %2\nReason: %3\nDetail: %4\nDate: %5")
+    QString tooltip = UILanguage::text("Video: %1\nSlide: %2\nReason: %3\nDetail: %4\nDate: %5")
                         .arg(entry.videoName)
                         .arg(entry.slideIndex)
-                        .arg(entry.getCategoryDisplayName())
-                        .arg(entry.reason)
+                        .arg(UILanguage::text(entry.getCategoryDisplayName()))
+                        .arg(UILanguage::message(entry.reason))
                         .arg(entry.timestamp.toString("yyyy-MM-dd hh:mm:ss"));
-    setToolTip(tooltip + "\nRight-click to open, locate or copy this file.");
+    setToolTip(tooltip + UILanguage::text("\nRight-click to open, locate or copy this file."));
 
     setThumbnailWidth(m_thumbnailWidth);
 }
@@ -59,9 +60,9 @@ ReviewItemWidget::ReviewItemWidget(const QString& imagePath,
     QString index = (lastUnderscore >= 0) ? basename.mid(lastUnderscore + 1) : basename;
 
     m_nameLabel->setText(QString("#%1").arg(index));
-    m_methodLabel->setText("Extracted");
+    m_methodLabel->setText(UILanguage::text("Extracted"));
     m_methodLabel->setStyleSheet("QLabel { color: palette(text); font-size: 12px; }");
-    setToolTip(fileInfo.fileName() + "\nRight-click to open, locate or copy this file.");
+    setToolTip(fileInfo.fileName() + UILanguage::text("\nRight-click to open, locate or copy this file."));
 
     setThumbnailWidth(m_thumbnailWidth);
 }
@@ -73,15 +74,15 @@ void ReviewItemWidget::buildLayout()
     layout->setSpacing(5);
 
     m_checkbox = new QCheckBox(this);
-    m_viewButton = new QPushButton("View", this);
+    m_viewButton = new QPushButton(UILanguage::text("View"), this);
     m_viewButton->setFixedHeight(22);
     m_viewButton->setMinimumWidth(56);
-    m_viewButton->setToolTip("View this slide full-window");
+    m_viewButton->setToolTip(UILanguage::text("View this slide full-window"));
     m_viewButton->setCursor(Qt::PointingHandCursor);
 
-    m_setBaselineButton = new QPushButton("Set as Baseline", this);
+    m_setBaselineButton = new QPushButton(UILanguage::text("Set as Baseline"), this);
     m_setBaselineButton->setFixedHeight(22);
-    m_setBaselineButton->setToolTip("Capture this slide's crop area as a baseline for batch cropping");
+    m_setBaselineButton->setToolTip(UILanguage::text("Capture this slide's crop area as a baseline for batch cropping"));
     m_setBaselineButton->setCursor(Qt::PointingHandCursor);
     m_setBaselineButton->setVisible(false);
 
@@ -107,7 +108,7 @@ void ReviewItemWidget::buildLayout()
 
     m_cropLabel = new QLabel(this);
     m_cropLabel->setAlignment(Qt::AlignVCenter);
-    m_cropLabel->setText("Cropped");
+    m_cropLabel->setText(UILanguage::text("Cropped"));
     m_cropLabel->setStyleSheet("QLabel { color: #1565c0; font-size: 12px; font-weight: bold; }");
     m_cropLabel->setVisible(false);
 
@@ -182,7 +183,7 @@ void ReviewItemWidget::applyThumbnail()
                                                   Qt::SmoothTransformation);
         m_thumbnailLabel->setPixmap(scaled);
     } else {
-        m_thumbnailLabel->setText("No Preview");
+        m_thumbnailLabel->setText(UILanguage::text("No Preview"));
     }
 }
 

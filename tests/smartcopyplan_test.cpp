@@ -26,6 +26,23 @@ int main(){
     CHECK(none.entries.size()==2 && none.copied.empty());
     auto lead=build(p,30,{},{{12,0}},0);
     CHECK(lead.copied==(std::vector<Range>{{0,20}}));
+    // Auto Capture must not extend video into a neighbouring presentation.
+    // Preserve the selected edge frames and the source DTS of the middle GOP.
+    const auto screen=build(p,30,{{6,26}},{{0,0},{6,1},{8,2},{20,3},{23,4},{26,5}},0,true);
+    CHECK(screen.copied==(std::vector<Range>{{10,20}}));
+    size_t packet=4;
+    std::vector<Time> sparse;
+    for(auto e:screen.entries){
+        if(e.copy){
+            CHECK(packet<8 && e.pts==p[packet].pts && e.dts==p[packet].dts);
+            ++packet;
+        }else sparse.push_back(e.pts);
+    }
+    CHECK(packet==8);
+    CHECK(sparse==(std::vector<Time>{0,6,8,20,23,26,28}));
+    CHECK(build(p,30,{{11,12}},{{0,0}},0,true).copied.empty());
+    CHECK(build(p,30,{{0,10},{20,30}},{{0,0},{10,1}},0,true).copied==
+          (std::vector<Range>{{0,10},{20,30}}));
     bool bad=false;auto broken=p;broken[2].pts=10;try{build(broken,30,{},{{0,0}},0);}catch(const std::invalid_argument&){bad=true;}CHECK(bad);
     std::cout<<"SmartCopy plan: B-frame, variable timestamps, lead-in, all-copy, still-only and invalid GOP tests passed\n";
 }

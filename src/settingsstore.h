@@ -82,7 +82,8 @@ inline QMap<QString, QString> editableValues(QSettings& settings)
 {
     QMap<QString, QString> result;
     for (const auto& key : settings.allKeys())
-        if (!key.startsWith("export/")) result.insert(key, settings.value(key).toString());
+        if (!key.startsWith("export/") && key != "ui/language")
+            result.insert(key, settings.value(key).toString());
     return result;
 }
 
@@ -110,10 +111,14 @@ inline bool importFile(QSettings& destination, const QString& path)
     if (source.contains(QStringLiteral("formatVersion")) &&
         source.value(QStringLiteral("formatVersion")).toInt() != 1)
         return false;
-    const auto incoming = values(source);
+    auto incoming = values(source);
     if (!sync(destination))
         return false;
     const auto previous = values(destination);
+    // Import processing options without switching the application language.
+    incoming.remove("ui/language");
+    if (previous.contains("ui/language"))
+        incoming.insert("ui/language", previous.value("ui/language"));
     setValues(destination, incoming);
     if (sync(destination))
         return true;

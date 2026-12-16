@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "cropimageview.h"
 #include <QPainter>
 #include <QMouseEvent>
@@ -181,7 +182,7 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
 
     if (m_pixmap.isNull()) {
         p.setPen(QColor(180, 180, 180));
-        p.drawText(rect(), Qt::AlignCenter, "No image");
+        p.drawText(rect(), Qt::AlignCenter, UILanguage::text("No image"));
         return;
     }
 
@@ -235,8 +236,8 @@ void CropImageView::paintEvent(QPaintEvent* /*event*/)
                            prefix + QString::number(i + 1));
             }
         };
-        drawRegions(m_includeOverlays, QColor(30, 210, 95), QStringLiteral("Include "), 0);
-        drawRegions(m_excludeOverlays, QColor(245, 70, 70), QStringLiteral("Exclude "), int(m_includeOverlays.size()));
+        drawRegions(m_includeOverlays, QColor(30, 210, 95), UILanguage::text("Include "), 0);
+        drawRegions(m_excludeOverlays, QColor(245, 70, 70), UILanguage::text("Exclude "), int(m_includeOverlays.size()));
         if (!overlayWidget.isEmpty()) {
             QPen pen(QColor(33, 150, 243), 2, Qt::DashLine);
             p.setPen(pen);

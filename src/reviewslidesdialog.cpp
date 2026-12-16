@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "reviewslidesdialog.h"
 #include "trashmanager.h"
 #include "trashmetadata.h"
@@ -62,7 +63,7 @@ ReviewSlidesDialog::~ReviewSlidesDialog() = default;
 
 void ReviewSlidesDialog::setupUI()
 {
-    setWindowTitle("Slides Review");
+    setWindowTitle(UILanguage::text("Slides Review"));
     resize(1010, 800);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
@@ -93,7 +94,7 @@ void ReviewSlidesDialog::setupFoldersPage()
     QVBoxLayout* layout = new QVBoxLayout(m_foldersPage);
 
     QHBoxLayout* topLayout = new QHBoxLayout();
-    QLabel* heading = new QLabel("Folders", m_foldersPage);
+    QLabel* heading = new QLabel(UILanguage::text("Folders"), m_foldersPage);
     heading->setStyleSheet("QLabel { font-size: 16px; font-weight: bold; }");
     topLayout->addWidget(heading);
     topLayout->addStretch();
@@ -101,7 +102,7 @@ void ReviewSlidesDialog::setupFoldersPage()
 
     m_folderTable = new QTableWidget(m_foldersPage);
     m_folderTable->setColumnCount(5);
-    m_folderTable->setHorizontalHeaderLabels({"", "Folder Name", "Extracted", "Removed", ""});
+    m_folderTable->setHorizontalHeaderLabels({"", UILanguage::text("Folder Name"), UILanguage::text("Extracted"), UILanguage::text("Removed"), ""});
     m_folderTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_folderTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_folderTable->setAlternatingRowColors(true);
@@ -123,28 +124,28 @@ void ReviewSlidesDialog::setupFoldersPage()
 
     QHBoxLayout* buttonLayout = new QHBoxLayout();
 
-    m_folderSelectionLabel = new QLabel("Selected: 0 folders", m_foldersPage);
+    m_folderSelectionLabel = new QLabel(UILanguage::text("Selected: 0 folders"), m_foldersPage);
     buttonLayout->addWidget(m_folderSelectionLabel);
 
-    m_toggleSelectFoldersButton = new QPushButton("Select All", m_foldersPage);
+    m_toggleSelectFoldersButton = new QPushButton(UILanguage::text("Select All"), m_foldersPage);
     buttonLayout->addWidget(m_toggleSelectFoldersButton);
 
     buttonLayout->addStretch();
 
-    m_foldersRefreshButton = new QPushButton("Refresh", m_foldersPage);
+    m_foldersRefreshButton = new QPushButton(UILanguage::text("Refresh"), m_foldersPage);
     buttonLayout->addWidget(m_foldersRefreshButton);
 
-    m_closeFoldersButton = new QPushButton("Close", m_foldersPage);
+    m_closeFoldersButton = new QPushButton(UILanguage::text("Close"), m_foldersPage);
     buttonLayout->addWidget(m_closeFoldersButton);
 
-    m_deleteFolderButton = new QPushButton("Delete Folder", m_foldersPage);
+    m_deleteFolderButton = new QPushButton(UILanguage::text("Delete Folder"), m_foldersPage);
     m_deleteFolderButton->setEnabled(false);
-    m_deleteFolderButton->setToolTip("Move the selected folders and their trash entries to the system trash");
+    m_deleteFolderButton->setToolTip(UILanguage::text("Move the selected folders and their trash entries to the system trash"));
     buttonLayout->addWidget(m_deleteFolderButton);
 
-    m_emptyTrashFoldersButton = new QPushButton("Empty Trash", m_foldersPage);
+    m_emptyTrashFoldersButton = new QPushButton(UILanguage::text("Empty Trash"), m_foldersPage);
     m_emptyTrashFoldersButton->setEnabled(false);
-    m_emptyTrashFoldersButton->setToolTip(m_emptyTrashToSystemTrash ? "Move the selected folders' trash to the system recycle bin" : "Permanently delete the selected folders' trashed files");
+    m_emptyTrashFoldersButton->setToolTip(m_emptyTrashToSystemTrash ? UILanguage::text("Move the selected folders' trash to the system recycle bin") : UILanguage::text("Permanently delete the selected folders' trashed files"));
     buttonLayout->addWidget(m_emptyTrashFoldersButton);
 
     layout->addLayout(buttonLayout);
@@ -158,55 +159,55 @@ void ReviewSlidesDialog::setupImagesPage()
     // Top bar: Back + folder title + filters
     QHBoxLayout* topLayout = new QHBoxLayout();
 
-    m_backButton = new QPushButton("< Back", m_imagesPage);
+    m_backButton = new QPushButton(UILanguage::text("< Back"), m_imagesPage);
     topLayout->addWidget(m_backButton);
 
     m_openFolderButton = new QPushButton(style()->standardIcon(QStyle::SP_DirOpenIcon),
-                                         "Open Folder", m_imagesPage);
+                                         UILanguage::text("Open Folder"), m_imagesPage);
     topLayout->addWidget(m_openFolderButton);
 
-    topLayout->addWidget(new QLabel("Show:", m_imagesPage));
+    topLayout->addWidget(new QLabel(UILanguage::text("Show:"), m_imagesPage));
     m_showFilterCombo = new QComboBox(m_imagesPage);
-    m_showFilterCombo->addItem("Context", static_cast<int>(ShowBoth));
-    m_showFilterCombo->addItem("Extracted Only", static_cast<int>(ShowExtractedOnly));
-    m_showFilterCombo->addItem("Removed Only", static_cast<int>(ShowRemovedOnly));
+    m_showFilterCombo->addItem(UILanguage::text("Context"), static_cast<int>(ShowBoth));
+    m_showFilterCombo->addItem(UILanguage::text("Extracted Only"), static_cast<int>(ShowExtractedOnly));
+    m_showFilterCombo->addItem(UILanguage::text("Removed Only"), static_cast<int>(ShowRemovedOnly));
     topLayout->addWidget(m_showFilterCombo);
 
-    topLayout->addWidget(new QLabel("Reason:", m_imagesPage));
+    topLayout->addWidget(new QLabel(UILanguage::text("Reason:"), m_imagesPage));
     m_methodFilterCombo = new QComboBox(m_imagesPage);
-    m_methodFilterCombo->addItem("All Reasons", "");
-    m_methodFilterCombo->addItem("pHash - Duplicate", "phash_duplicate");
-    m_methodFilterCombo->addItem("pHash - Excluded",  "phash_excluded");
-    m_methodFilterCombo->addItem("ML - Not Slide",    "ml_not_slide");
-    m_methodFilterCombo->addItem("ML - May Be Slide", "ml_maybe_slide");
-    m_methodFilterCombo->addItem("Manual",            "manual");
+    m_methodFilterCombo->addItem(UILanguage::text("All Reasons"), "");
+    m_methodFilterCombo->addItem(UILanguage::text("pHash - Duplicate"), "phash_duplicate");
+    m_methodFilterCombo->addItem(UILanguage::text("pHash - Excluded"),  "phash_excluded");
+    m_methodFilterCombo->addItem(UILanguage::text("ML - Not Slide"),    "ml_not_slide");
+    m_methodFilterCombo->addItem(UILanguage::text("ML - May Be Slide"), "ml_maybe_slide");
+    m_methodFilterCombo->addItem(UILanguage::text("Manual"),            "manual");
     topLayout->addWidget(m_methodFilterCombo);
 
     topLayout->addStretch();
 
-    m_applyBaselineButton = new QPushButton("Apply Baseline", m_imagesPage);
+    m_applyBaselineButton = new QPushButton(UILanguage::text("Apply Baseline"), m_imagesPage);
     m_applyBaselineButton->setVisible(false);
-    m_applyBaselineButton->setToolTip("Apply the captured crop baseline to all selected extracted slides");
+    m_applyBaselineButton->setToolTip(UILanguage::text("Apply the captured crop baseline to all selected extracted slides"));
     topLayout->addWidget(m_applyBaselineButton);
 
-    m_autoCropSelectedButton = new QPushButton("Auto Crop", m_imagesPage);
+    m_autoCropSelectedButton = new QPushButton(UILanguage::text("Auto Crop"), m_imagesPage);
     m_autoCropSelectedButton->setEnabled(false);
     m_autoCropSelectedButton->setToolTip(
-        "Auto-detect and crop selected extracted (non-cropped) slides. "
+        UILanguage::text("Auto-detect and crop selected extracted (non-cropped) slides. "
         "Also restores and crops removed ML - May Be Slide items when a slide area is detected; "
-        "items where no slide is detected are skipped.");
+        "items where no slide is detected are skipped."));
     topLayout->addWidget(m_autoCropSelectedButton);
 
-    m_restoreCropSelectedButton = new QPushButton("Restore Crop", m_imagesPage);
+    m_restoreCropSelectedButton = new QPushButton(UILanguage::text("Restore Crop"), m_imagesPage);
     m_restoreCropSelectedButton->setEnabled(false);
     m_restoreCropSelectedButton->setToolTip(
-        "Restore originals for all selected cropped slides (skips non-cropped slides)");
+        UILanguage::text("Restore originals for all selected cropped slides (skips non-cropped slides)"));
     topLayout->addWidget(m_restoreCropSelectedButton);
 
-    m_removeDuplicateButton = new QPushButton("Remove Duplicate", m_imagesPage);
+    m_removeDuplicateButton = new QPushButton(UILanguage::text("Remove Duplicate"), m_imagesPage);
     m_removeDuplicateButton->setToolTip(
-        "Re-run pHash duplicate removal against this folder's extracted slides "
-        "(useful after cropping introduces new visual duplicates)");
+        UILanguage::text("Re-run pHash duplicate removal against this folder's extracted slides "
+        "(useful after cropping introduces new visual duplicates)"));
     topLayout->addWidget(m_removeDuplicateButton);
 
     layout->addLayout(topLayout);
@@ -227,33 +228,33 @@ void ReviewSlidesDialog::setupImagesPage()
     // Bottom button bar
     QHBoxLayout* buttonLayout = new QHBoxLayout();
 
-    m_imageSelectionLabel = new QLabel("Selected: 0 items", m_imagesPage);
+    m_imageSelectionLabel = new QLabel(UILanguage::text("Selected: 0 items"), m_imagesPage);
     buttonLayout->addWidget(m_imageSelectionLabel);
 
-    m_toggleSelectImagesButton = new QPushButton("Select All", m_imagesPage);
+    m_toggleSelectImagesButton = new QPushButton(UILanguage::text("Select All"), m_imagesPage);
     buttonLayout->addWidget(m_toggleSelectImagesButton);
 
     buttonLayout->addStretch();
 
-    m_imagesRefreshButton = new QPushButton("Refresh", m_imagesPage);
-    m_imagesRefreshButton->setToolTip("Refresh screenshots and trash from disk (F5). Existing selections are kept.");
+    m_imagesRefreshButton = new QPushButton(UILanguage::text("Refresh"), m_imagesPage);
+    m_imagesRefreshButton->setToolTip(UILanguage::text("Refresh screenshots and trash from disk (F5). Existing selections are kept."));
     buttonLayout->addWidget(m_imagesRefreshButton);
 
-    m_closeImagesButton = new QPushButton("Close", m_imagesPage);
+    m_closeImagesButton = new QPushButton(UILanguage::text("Close"), m_imagesPage);
     buttonLayout->addWidget(m_closeImagesButton);
 
-    m_emptyTrashFolderButton = new QPushButton("Empty Trash", m_imagesPage);
-    m_emptyTrashFolderButton->setToolTip(m_emptyTrashToSystemTrash ? "Move this folder's trash to the system recycle bin" : "Permanently delete this folder's trashed files");
+    m_emptyTrashFolderButton = new QPushButton(UILanguage::text("Empty Trash"), m_imagesPage);
+    m_emptyTrashFolderButton->setToolTip(m_emptyTrashToSystemTrash ? UILanguage::text("Move this folder's trash to the system recycle bin") : UILanguage::text("Permanently delete this folder's trashed files"));
     buttonLayout->addWidget(m_emptyTrashFolderButton);
 
-    m_deleteButton = new QPushButton("Delete Selected", m_imagesPage);
+    m_deleteButton = new QPushButton(UILanguage::text("Delete Selected"), m_imagesPage);
     m_deleteButton->setEnabled(false);
-    m_deleteButton->setToolTip("Move selected extracted slides to the trash");
+    m_deleteButton->setToolTip(UILanguage::text("Move selected extracted slides to the trash"));
     buttonLayout->addWidget(m_deleteButton);
 
-    m_restoreButton = new QPushButton("Restore Selected", m_imagesPage);
+    m_restoreButton = new QPushButton(UILanguage::text("Restore Selected"), m_imagesPage);
     m_restoreButton->setEnabled(false);
-    m_restoreButton->setToolTip("Restore selected removed slides to their original folder");
+    m_restoreButton->setToolTip(UILanguage::text("Restore selected removed slides to their original folder"));
     buttonLayout->addWidget(m_restoreButton);
 
     m_thumbSizeSlider = new QSlider(Qt::Horizontal, m_imagesPage);
@@ -264,7 +265,7 @@ void ReviewSlidesDialog::setupImagesPage()
     m_thumbSizeSlider->setValue(m_thumbnailWidth);
     m_thumbSizeSlider->setFixedWidth(120);
     m_thumbSizeSlider->setFixedHeight(m_restoreButton->sizeHint().height());
-    m_thumbSizeSlider->setToolTip("Thumbnail size");
+    m_thumbSizeSlider->setToolTip(UILanguage::text("Thumbnail size"));
     buttonLayout->addWidget(m_thumbSizeSlider);
 
     layout->addLayout(buttonLayout);
@@ -277,7 +278,7 @@ void ReviewSlidesDialog::setupViewerPage()
 
     // Top bar: Back + title
     QHBoxLayout* topLayout = new QHBoxLayout();
-    m_viewerBackButton = new QPushButton("< Back", m_viewerPage);
+    m_viewerBackButton = new QPushButton(UILanguage::text("< Back"), m_viewerPage);
     topLayout->addWidget(m_viewerBackButton);
 
     m_viewerTitleLabel = new QLabel("", m_viewerPage);
@@ -295,28 +296,28 @@ void ReviewSlidesDialog::setupViewerPage()
     QHBoxLayout* actionLayout = new QHBoxLayout();
     actionLayout->addStretch();
 
-    m_cropButton = new QPushButton("Crop", m_viewerPage);
-    m_cropButton->setToolTip("Draw a crop rectangle on this slide");
+    m_cropButton = new QPushButton(UILanguage::text("Crop"), m_viewerPage);
+    m_cropButton->setToolTip(UILanguage::text("Draw a crop rectangle on this slide"));
     actionLayout->addWidget(m_cropButton);
 
-    m_autoCropButton = new QPushButton("Auto Crop", m_viewerPage);
-    m_autoCropButton->setToolTip("Detect the slide automatically and pre-fill the crop rectangle");
+    m_autoCropButton = new QPushButton(UILanguage::text("Auto Crop"), m_viewerPage);
+    m_autoCropButton->setToolTip(UILanguage::text("Detect the slide automatically and pre-fill the crop rectangle"));
     actionLayout->addWidget(m_autoCropButton);
 
-    m_restoreCropButton = new QPushButton("Restore Crop", m_viewerPage);
-    m_restoreCropButton->setToolTip("Revert to the original (uncropped) image");
+    m_restoreCropButton = new QPushButton(UILanguage::text("Restore Crop"), m_viewerPage);
+    m_restoreCropButton->setToolTip(UILanguage::text("Revert to the original (uncropped) image"));
     actionLayout->addWidget(m_restoreCropButton);
 
-    m_recropButton = new QPushButton("Recrop", m_viewerPage);
-    m_recropButton->setToolTip("Re-edit the crop starting from the original image");
+    m_recropButton = new QPushButton(UILanguage::text("Recrop"), m_viewerPage);
+    m_recropButton->setToolTip(UILanguage::text("Re-edit the crop starting from the original image"));
     actionLayout->addWidget(m_recropButton);
 
-    m_applyCropButton = new QPushButton("Apply Crop", m_viewerPage);
-    m_applyCropButton->setToolTip("Save the cropped image (replaces the live slide)");
+    m_applyCropButton = new QPushButton(UILanguage::text("Apply Crop"), m_viewerPage);
+    m_applyCropButton->setToolTip(UILanguage::text("Save the cropped image (replaces the live slide)"));
     actionLayout->addWidget(m_applyCropButton);
 
-    m_cancelCropButton = new QPushButton("Cancel", m_viewerPage);
-    m_cancelCropButton->setToolTip("Cancel the crop selection");
+    m_cancelCropButton = new QPushButton(UILanguage::text("Cancel"), m_viewerPage);
+    m_cancelCropButton->setToolTip(UILanguage::text("Cancel the crop selection"));
     actionLayout->addWidget(m_cancelCropButton);
 
     layout->addLayout(actionLayout);
@@ -569,7 +570,7 @@ void ReviewSlidesDialog::populateFolderTable()
         }
         m_folderTable->setItem(row, F_REMOVED, removedItem);
 
-        QPushButton* reviewButton = new QPushButton("Review", m_folderTable);
+        QPushButton* reviewButton = new QPushButton(UILanguage::text("Review"), m_folderTable);
         connect(reviewButton, &QPushButton::clicked, this, [this, row]() {
             onReviewFolder(row);
         });
@@ -607,13 +608,13 @@ QStringList ReviewSlidesDialog::getCheckedFolderNames() const
 void ReviewSlidesDialog::updateFolderSelectionLabel()
 {
     int n = getCheckedFolderNames().count();
-    m_folderSelectionLabel->setText(QString("Selected: %1 folders").arg(n));
+    m_folderSelectionLabel->setText(UILanguage::text("Selected: %1 folders").arg(n));
     m_emptyTrashFoldersButton->setEnabled(n > 0);
     m_deleteFolderButton->setEnabled(n > 0);
 
     const int rowCount = m_folderTable->rowCount();
     const bool allChecked = (rowCount > 0 && n == rowCount);
-    m_toggleSelectFoldersButton->setText(allChecked ? "Deselect All" : "Select All");
+    m_toggleSelectFoldersButton->setText(allChecked ? UILanguage::text("Deselect All") : UILanguage::text("Select All"));
 }
 
 // ==================== Folders-page slots ====================
@@ -692,11 +693,11 @@ void ReviewSlidesDialog::refreshAfterReturn()
         // Do not let a pending crop recreate an externally deleted file.
         setViewerCropMode(false);
         onViewerBack();
-        emit statusMessage("Slide removed outside the application. The list has been refreshed.");
+        emit statusMessage(UILanguage::text("Slide removed outside the application. The list has been refreshed."));
     } else if (!m_viewerSelecting || viewerFileChanged()) {
         if (m_viewerSelecting) {
             setViewerCropMode(false);
-            const auto message = QStringLiteral("This image changed on disk. Select the crop again.");
+            const auto message = UILanguage::text("This image changed on disk. Select the crop again.");
             QToolTip::showText(mapToGlobal(rect().center()), message, this);
             emit statusMessage(message);
         }
@@ -709,7 +710,7 @@ void ReviewSlidesDialog::refreshAfterReturn()
 
 void ReviewSlidesDialog::fileUnavailable(const QString& path)
 {
-    const QString message = QString("File not found: %1. Refreshing from disk.").arg(QFileInfo(path).fileName());
+    const QString message = UILanguage::text("File not found: %1. Refreshing from disk.").arg(QFileInfo(path).fileName());
     emit statusMessage(message);
     QToolTip::showText(mapToGlobal(rect().center()), message, this);
     QTimer::singleShot(0, this, &ReviewSlidesDialog::refreshAfterReturn);
@@ -732,7 +733,7 @@ void ReviewSlidesDialog::openPath(const QString& path, bool reveal)
     }
     const QString target = reveal ? file.absolutePath() : absolute;
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(target))) {
-        const auto message = QString("Could not open %1. Check the default application.").arg(target);
+        const auto message = UILanguage::text("Could not open %1. Check the default application.").arg(target);
         QToolTip::showText(mapToGlobal(rect().center()), message, this);
         emit statusMessage(message);
     }
@@ -759,9 +760,9 @@ void ReviewSlidesDialog::copyFiles(const QStringList& paths)
     }
     if (urls.size() != paths.size())
         QTimer::singleShot(0, this, &ReviewSlidesDialog::refreshAfterReturn);
-    QString message = paths.isEmpty() ? QStringLiteral("Select slides to copy first.")
-                                      : QString("Copied %1 file(s).").arg(urls.size());
-    if (urls.size() < paths.size()) message += QString(" Missing: %1.").arg(paths.size() - urls.size());
+    QString message = paths.isEmpty() ? UILanguage::text("Select slides to copy first.")
+                                      : UILanguage::text("Copied %1 file(s).").arg(urls.size());
+    if (urls.size() < paths.size()) message += UILanguage::text(" Missing: %1.").arg(paths.size() - urls.size());
     emit statusMessage(message);
     QToolTip::showText(mapToGlobal(QPoint(width() / 2, height() - 50)), message, this);
 }
@@ -774,13 +775,13 @@ void ReviewSlidesDialog::copyImage(const QString& path)
     }
     const QImage image(path);
     if (image.isNull()) {
-        const auto message = QString("Cannot read image: %1").arg(QFileInfo(path).fileName());
+        const auto message = UILanguage::text("Cannot read image: %1").arg(QFileInfo(path).fileName());
         QToolTip::showText(mapToGlobal(rect().center()), message, this);
         emit statusMessage(message);
         return;
     }
     QApplication::clipboard()->setImage(image);
-    emit statusMessage("Full-resolution image copied to the clipboard.");
+    emit statusMessage(UILanguage::text("Full-resolution image copied to the clipboard."));
 }
 
 void ReviewSlidesDialog::showFileMenu(const QString& path, const QPoint& globalPosition)
@@ -791,8 +792,8 @@ void ReviewSlidesDialog::showFileMenu(const QString& path, const QPoint& globalP
     }
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->addAction("Open Image", this, [this, path] { openPath(path); });
-    menu->addAction("Show in Folder", this, [this, path] { openPath(path, true); });
+    menu->addAction(UILanguage::text("Open Image"), this, [this, path] { openPath(path); });
+    menu->addAction(UILanguage::text("Show in Folder"), this, [this, path] { openPath(path, true); });
     menu->addSeparator();
     // A right click must not silently change which items Delete would affect.
     QStringList paths;
@@ -802,10 +803,10 @@ void ReviewSlidesDialog::showFileMenu(const QString& path, const QPoint& globalP
     }
     const bool selected = paths.contains(path);
     if (!selected) paths = QStringList{path};
-    const auto copyText = paths.size() > 1 ? QString("Copy %1 Selected Files").arg(paths.size())
-                                           : QStringLiteral("Copy File");
+    const auto copyText = paths.size() > 1 ? UILanguage::text("Copy %1 Selected Files").arg(paths.size())
+                                           : UILanguage::text("Copy File");
     menu->addAction(copyText + (selected ? "\tCtrl+C" : ""), this, [this, paths] { copyFiles(paths); });
-    menu->addAction(grid ? "Copy Image" : "Copy Image\tCtrl+C", this, [this, path] { copyImage(path); });
+    menu->addAction(grid ? UILanguage::text("Copy Image") : UILanguage::text("Copy Image\tCtrl+C"), this, [this, path] { copyImage(path); });
     menu->popup(globalPosition);
 }
 
@@ -816,8 +817,8 @@ void ReviewSlidesDialog::onEmptyTrashFolders()
         return;
     }
 
-    QString action = m_emptyTrashToSystemTrash ? "moving to system trash" : "deleting";
-    emit statusMessage(QString("Emptying trash for %1 folder(s) (%2)...")
+    QString action = m_emptyTrashToSystemTrash ? UILanguage::text("moving to system trash") : UILanguage::text("deleting");
+    emit statusMessage(UILanguage::text("Emptying trash for %1 folder(s) (%2)...")
                        .arg(selected.size())
                        .arg(action));
 
@@ -828,12 +829,12 @@ void ReviewSlidesDialog::onEmptyTrashFolders()
     }
 
     if (totalRemoved > 0) {
-        emit statusMessage(QString("Emptied trash: %1 image(s) %2")
+        emit statusMessage(UILanguage::text("Emptied trash: %1 image(s) %2")
                            .arg(totalRemoved)
-                           .arg(m_emptyTrashToSystemTrash ? "moved to system trash" : "deleted"));
+                           .arg(m_emptyTrashToSystemTrash ? UILanguage::text("moved to system trash") : UILanguage::text("deleted")));
         emit trashEmptied();
     } else {
-        emit statusMessage("No items removed from trash");
+        emit statusMessage(UILanguage::text("No items removed from trash"));
     }
 
     loadFolders();
@@ -846,7 +847,7 @@ void ReviewSlidesDialog::onDeleteSelectedFolders()
         return;
     }
 
-    emit statusMessage(QString("Deleting %1 folder(s) to system trash...").arg(selected.size()));
+    emit statusMessage(UILanguage::text("Deleting %1 folder(s) to system trash...").arg(selected.size()));
 
     int trashItemsMoved = 0;
     int cropItemsMoved = 0;
@@ -882,10 +883,10 @@ void ReviewSlidesDialog::onDeleteSelectedFolders()
     }
 
     if (folderFailures == 0) {
-        emit statusMessage(QString("Moved %1 folder(s), %2 trash item(s), %3 crop backup(s) to system trash")
+        emit statusMessage(UILanguage::text("Moved %1 folder(s), %2 trash item(s), %3 crop backup(s) to system trash")
                            .arg(foldersMoved).arg(trashItemsMoved).arg(cropItemsMoved));
     } else {
-        emit statusMessage(QString("Moved %1 folder(s) (%2 failed), %3 trash item(s), %4 crop backup(s) to system trash")
+        emit statusMessage(UILanguage::text("Moved %1 folder(s) (%2 failed), %3 trash item(s), %4 crop backup(s) to system trash")
                            .arg(foldersMoved).arg(folderFailures).arg(trashItemsMoved).arg(cropItemsMoved));
     }
 
@@ -910,7 +911,7 @@ void ReviewSlidesDialog::onReviewFolder(int row)
 void ReviewSlidesDialog::enterImagesPage(const QString& folderName)
 {
     m_currentFolderName = folderName;
-    setWindowTitle(QString("Slides Review — %1").arg(stripSlidesPrefix(folderName)));
+    setWindowTitle(UILanguage::text("Slides Review — %1").arg(stripSlidesPrefix(folderName)));
 
     m_stack->setCurrentIndex(1);
     reloadCurrentFolderItems();
@@ -1020,13 +1021,13 @@ void ReviewSlidesDialog::loadFolderItems(bool keepSelection, bool forceThumbnail
     m_gridLayout->activate();
     m_scrollArea->verticalScrollBar()->setValue(scroll);
     const bool showFolder = showFilter != ShowRemovedOnly && QFileInfo(folderPath).isDir();
-    m_openFolderButton->setText(showFolder ? "Open Folder" : "Open Trash");
+    m_openFolderButton->setText(showFolder ? UILanguage::text("Open Folder") : UILanguage::text("Open Trash"));
     m_openFolderButton->setToolTip(showFolder
-        ? "Open the screenshots folder. Right-click a slide to locate its exact file."
-        : "Open the application trash shared by all videos. Right-click a slide to locate its exact file.");
+        ? UILanguage::text("Open the screenshots folder. Right-click a slide to locate its exact file.")
+        : UILanguage::text("Open the application trash shared by all videos. Right-click a slide to locate its exact file."));
     m_openFolderButton->setEnabled(showFolder || !m_currentFolderRemoved.isEmpty());
     m_emptyTrashFolderButton->setEnabled(!m_currentFolderRemoved.isEmpty());
-    setWindowTitle(QString("Slides Review — %1 — %2 extracted, %3 in trash")
+    setWindowTitle(UILanguage::text("Slides Review — %1 — %2 extracted, %3 in trash")
                        .arg(stripSlidesPrefix(m_currentFolderName))
                        .arg(countExtractedInFolder(folderPath)).arg(m_currentFolderRemoved.size()));
 
@@ -1109,12 +1110,12 @@ QList<ReviewItemWidget*> ReviewSlidesDialog::getCheckedItems() const
 void ReviewSlidesDialog::updateImageSelectionLabel()
 {
     int n = getCheckedItems().count();
-    m_imageSelectionLabel->setText(QString("Selected: %1 / %2").arg(n).arg(m_itemWidgets.size()));
-    m_imageSelectionLabel->setToolTip("Ctrl+C copies selected files. Right-click a slide to copy the image.");
+    m_imageSelectionLabel->setText(UILanguage::text("Selected: %1 / %2").arg(n).arg(m_itemWidgets.size()));
+    m_imageSelectionLabel->setToolTip(UILanguage::text("Ctrl+C copies selected files. Right-click a slide to copy the image."));
 
     const int total = m_itemWidgets.count();
     const bool allChecked = (total > 0 && n == total);
-    m_toggleSelectImagesButton->setText(allChecked ? "Deselect All" : "Select All");
+    m_toggleSelectImagesButton->setText(allChecked ? UILanguage::text("Deselect All") : UILanguage::text("Select All"));
 }
 
 void ReviewSlidesDialog::updateImageActionButtons()
@@ -1158,7 +1159,7 @@ void ReviewSlidesDialog::onBackToFolders()
     resetBaselineState();
     loadFolders();
     m_stack->setCurrentIndex(0);
-    setWindowTitle("Slides Review");
+    setWindowTitle(UILanguage::text("Slides Review"));
 }
 
 void ReviewSlidesDialog::onShowFilterChanged()
@@ -1222,14 +1223,14 @@ void ReviewSlidesDialog::onRestoreSelected()
     }
 
     if (successCount == 0 && failCount == 0) {
-        emit statusMessage("No removed items selected to restore");
+        emit statusMessage(UILanguage::text("No removed items selected to restore"));
         return;
     }
 
     if (failCount == 0) {
-        emit statusMessage(QString("Restored %1 image(s)").arg(successCount));
+        emit statusMessage(UILanguage::text("Restored %1 image(s)").arg(successCount));
     } else {
-        const auto message = QString("Restored %1 image(s). %2 left in trash. Check the original folder and file names.")
+        const auto message = UILanguage::text("Restored %1 image(s). %2 left in trash. Check the original folder and file names.")
                                  .arg(successCount).arg(failCount);
         emit statusMessage(message);
         QToolTip::showText(m_restoreButton->mapToGlobal(QPoint()), message, this);
@@ -1271,14 +1272,14 @@ void ReviewSlidesDialog::onDeleteSelected()
     }
 
     if (successCount == 0 && failCount == 0) {
-        emit statusMessage("No extracted items selected to delete");
+        emit statusMessage(UILanguage::text("No extracted items selected to delete"));
         return;
     }
 
     if (failCount == 0) {
-        emit statusMessage(QString("Deleted %1 image(s)").arg(successCount));
+        emit statusMessage(UILanguage::text("Deleted %1 image(s)").arg(successCount));
     } else {
-        emit statusMessage(QString("Deleted %1 image(s), %2 failed").arg(successCount).arg(failCount));
+        emit statusMessage(UILanguage::text("Deleted %1 image(s), %2 failed").arg(successCount).arg(failCount));
     }
 
     if (successCount > 0) {
@@ -1293,23 +1294,23 @@ void ReviewSlidesDialog::onEmptyTrashCurrentFolder()
     if (m_currentFolderName.isEmpty()) return;
 
     if (m_currentFolderRemoved.isEmpty()) {
-        emit statusMessage("No removed items in this folder");
+        emit statusMessage(UILanguage::text("No removed items in this folder"));
         return;
     }
 
-    QString action = m_emptyTrashToSystemTrash ? "moving to system trash" : "deleting";
-    emit statusMessage(QString("Emptying trash for this folder (%1)...").arg(action));
+    QString action = m_emptyTrashToSystemTrash ? UILanguage::text("moving to system trash") : UILanguage::text("deleting");
+    emit statusMessage(UILanguage::text("Emptying trash for this folder (%1)...").arg(action));
 
     int removed = TrashManager::emptyApplicationTrashForFolder(
         m_baseOutputDir, m_currentFolderName, m_emptyTrashToSystemTrash);
 
     if (removed > 0) {
-        emit statusMessage(QString("Emptied trash: %1 image(s) %2")
+        emit statusMessage(UILanguage::text("Emptied trash: %1 image(s) %2")
                            .arg(removed)
-                           .arg(m_emptyTrashToSystemTrash ? "moved to system trash" : "deleted"));
+                           .arg(m_emptyTrashToSystemTrash ? UILanguage::text("moved to system trash") : UILanguage::text("deleted")));
         emit trashEmptied();
     } else {
-        emit statusMessage("No items removed from trash");
+        emit statusMessage(UILanguage::text("No items removed from trash"));
     }
 
     reloadCurrentFolderItems();
@@ -1334,7 +1335,7 @@ void ReviewSlidesDialog::enterViewerPage(ReviewItemWidget* item)
 
         QFileInfo info(m_viewerLivePath);
         m_viewerTitleLabel->setText(info.fileName());
-        setWindowTitle(QString("Slides Review — %1 — %2")
+        setWindowTitle(UILanguage::text("Slides Review — %1 — %2")
                        .arg(stripSlidesPrefix(m_currentFolderName), info.fileName()));
         m_viewerIsCropped = isLivePathCropped(m_viewerLivePath);
     } else {
@@ -1342,8 +1343,8 @@ void ReviewSlidesDialog::enterViewerPage(ReviewItemWidget* item)
         m_viewerLivePath.clear();
         const TrashEntry& entry = item->getEntry();
         m_viewerTrashedPath = entry.getTrashedPath(m_baseOutputDir);
-        m_viewerTitleLabel->setText(QString("%1 (Removed)").arg(entry.getDisplayName()));
-        setWindowTitle(QString("Slides Review — %1 — %2 (Removed)")
+        m_viewerTitleLabel->setText(UILanguage::text("%1 (Removed)").arg(entry.getDisplayName()));
+        setWindowTitle(UILanguage::text("Slides Review — %1 — %2 (Removed)")
                        .arg(stripSlidesPrefix(m_currentFolderName), entry.getDisplayName()));
         m_viewerIsCropped = false;
     }
@@ -1432,17 +1433,17 @@ void ReviewSlidesDialog::onApplyCrop()
     }
 
     if (!m_cropView->hasSelection()) {
-        emit statusMessage("Draw a crop rectangle before applying");
+        emit statusMessage(UILanguage::text("Draw a crop rectangle before applying"));
         return;
     }
 
     QRect rect = m_cropView->selectionImageRect();
     if (!CropManager::applyCrop(m_viewerLivePath, m_baseOutputDir, rect, m_jpegQuality)) {
-        emit statusMessage("Failed to apply crop");
+        emit statusMessage(UILanguage::text("Failed to apply crop"));
         return;
     }
 
-    emit statusMessage(QString("Cropped %1 to %2x%3")
+    emit statusMessage(UILanguage::text("Cropped %1 to %2x%3")
                        .arg(QFileInfo(m_viewerLivePath).fileName())
                        .arg(rect.width()).arg(rect.height()));
 
@@ -1471,16 +1472,16 @@ void ReviewSlidesDialog::onRestoreCrop()
 
     CropEntry entry;
     if (!isLivePathCropped(m_viewerLivePath, &entry)) {
-        emit statusMessage("No crop entry to restore");
+        emit statusMessage(UILanguage::text("No crop entry to restore"));
         return;
     }
 
     if (!CropManager::restoreCrop(entry.backupFilename, m_baseOutputDir)) {
-        emit statusMessage("Failed to restore original");
+        emit statusMessage(UILanguage::text("Failed to restore original"));
         return;
     }
 
-    emit statusMessage(QString("Restored original for %1").arg(entry.getDisplayName()));
+    emit statusMessage(UILanguage::text("Restored original for %1").arg(entry.getDisplayName()));
 
     loadCropEntries();
     m_viewerIsCropped = false;
@@ -1527,16 +1528,16 @@ void ReviewSlidesDialog::onAutoCrop()
         const char* backendName =
             (result.backend == AutoCropResult::Backend::Canny) ? "canny" :
             (result.backend == AutoCropResult::Backend::Yolo)  ? "yolo"  : "none";
-        emit statusMessage(QString("Auto crop: %1 detected %2x%3 (%4 ms) — review and click Apply Crop")
+        emit statusMessage(UILanguage::text("Auto crop: %1 detected %2x%3 (%4 ms) — review and click Apply Crop")
                            .arg(QString::fromLatin1(backendName))
                            .arg(result.bbox.width())
                            .arg(result.bbox.height())
                            .arg(QString::number(result.durationMs, 'f', 0)));
     } else {
         QString detail = result.errorMessage.isEmpty()
-            ? QStringLiteral("no slide detected — draw manually")
-            : QString("detection failed: %1").arg(result.errorMessage);
-        emit statusMessage(QString("Auto crop: %1").arg(detail));
+            ? UILanguage::text("no slide detected — draw manually")
+            : UILanguage::text("detection failed: %1").arg(UILanguage::message(result.errorMessage));
+        emit statusMessage(UILanguage::text("Auto crop: %1").arg(detail));
     }
 }
 
@@ -1559,7 +1560,7 @@ void ReviewSlidesDialog::onSetBaselineFromItem(ReviewItemWidget* item)
 
     item->setChecked(false);
     m_applyBaselineButton->setVisible(true);
-    emit statusMessage(QString("Baseline captured from %1 — select other extracted slides and click Apply Baseline")
+    emit statusMessage(UILanguage::text("Baseline captured from %1 — select other extracted slides and click Apply Baseline")
                        .arg(m_baselineSourceLabel));
 }
 
@@ -1574,7 +1575,7 @@ void ReviewSlidesDialog::onApplyBaseline()
         }
     }
     if (targets.isEmpty()) {
-        emit statusMessage("No extracted non-cropped slides selected");
+        emit statusMessage(UILanguage::text("No extracted non-cropped slides selected"));
         return;
     }
 
@@ -1593,7 +1594,7 @@ void ReviewSlidesDialog::onApplyBaseline()
         }
     }
 
-    emit statusMessage(QString("Applied baseline crop to %1 of %2 slides")
+    emit statusMessage(UILanguage::text("Applied baseline crop to %1 of %2 slides")
                        .arg(successCount).arg(targets.size()));
 
     loadCropEntries();
@@ -1614,7 +1615,7 @@ void ReviewSlidesDialog::onAutoCropSelected()
         }
     }
     if (targets.isEmpty()) {
-        emit statusMessage("No eligible slides selected (extracted non-cropped or removed ML - May Be Slide)");
+        emit statusMessage(UILanguage::text("No eligible slides selected (extracted non-cropped or removed ML - May Be Slide)"));
         return;
     }
 
@@ -1668,10 +1669,10 @@ void ReviewSlidesDialog::onAutoCropSelected()
         }
     }
 
-    QString msg = QString("Auto crop: cropped %1 of %2 selected").arg(successCount).arg(targets.size());
-    if (restoredCount > 0) msg += QString(" (%1 restored from trash)").arg(restoredCount);
-    if (notDetectedCount > 0) msg += QString(" (%1 skipped, no slide detected)").arg(notDetectedCount);
-    if (failedCount > 0) msg += QString(" (%1 failed to apply)").arg(failedCount);
+    QString msg = UILanguage::text("Auto crop: cropped %1 of %2 selected").arg(successCount).arg(targets.size());
+    if (restoredCount > 0) msg += UILanguage::text(" (%1 restored from trash)").arg(restoredCount);
+    if (notDetectedCount > 0) msg += UILanguage::text(" (%1 skipped, no slide detected)").arg(notDetectedCount);
+    if (failedCount > 0) msg += UILanguage::text(" (%1 failed to apply)").arg(failedCount);
     emit statusMessage(msg);
 
     // Reload trash metadata + current-folder removed list so any items that were
@@ -1691,7 +1692,7 @@ void ReviewSlidesDialog::onRestoreCropSelected()
         }
     }
     if (targets.isEmpty()) {
-        emit statusMessage("No cropped slides selected");
+        emit statusMessage(UILanguage::text("No cropped slides selected"));
         return;
     }
 
@@ -1702,7 +1703,7 @@ void ReviewSlidesDialog::onRestoreCropSelected()
         }
     }
 
-    emit statusMessage(QString("Restored %1 of %2 cropped slides")
+    emit statusMessage(UILanguage::text("Restored %1 of %2 cropped slides")
                        .arg(successCount).arg(targets.size()));
 
     loadCropEntries();
@@ -1712,7 +1713,7 @@ void ReviewSlidesDialog::onRestoreCropSelected()
 void ReviewSlidesDialog::onRemoveDuplicates()
 {
     if (m_currentFolderName.isEmpty()) {
-        emit statusMessage("No folder open");
+        emit statusMessage(UILanguage::text("No folder open"));
         return;
     }
 
@@ -1722,7 +1723,7 @@ void ReviewSlidesDialog::onRemoveDuplicates()
         QStringList() << "slide_*.jpg" << "slide_*.jpeg" << "slide_*.png",
         QDir::Files);
     if (names.isEmpty()) {
-        emit statusMessage("No extracted slides in this folder");
+        emit statusMessage(UILanguage::text("No extracted slides in this folder"));
         return;
     }
 
@@ -1745,7 +1746,7 @@ void ReviewSlidesDialog::onRemoveDuplicates()
     request.baseOutputDir = m_baseOutputDir;
     PostProcessingResult result = pipeline.runPostProcessing(request, appCfg);
 
-    emit statusMessage(QString("Remove Duplicate: %1 of %2 slides moved to trash (Hamming ≤ %3)")
+    emit statusMessage(UILanguage::text("Remove Duplicate: %1 of %2 slides moved to trash (Hamming ≤ %3)")
                        .arg(result.removedByPHash).arg(names.size()).arg(appCfg.hammingThreshold));
 
     // Reload trash metadata + current-folder removed list, then refresh the grid
@@ -1781,9 +1782,9 @@ void ReviewSlidesDialog::resetBaselineState()
 void ReviewSlidesDialog::refreshWindowTitleForCurrentPage()
 {
     if (m_stack->currentIndex() == 0) {
-        setWindowTitle("Slides Review");
+        setWindowTitle(UILanguage::text("Slides Review"));
     } else if (m_stack->currentIndex() == 1) {
-        setWindowTitle(QString("Slides Review — %1").arg(stripSlidesPrefix(m_currentFolderName)));
+        setWindowTitle(UILanguage::text("Slides Review — %1").arg(stripSlidesPrefix(m_currentFolderName)));
     }
     // Viewer page sets its own title with filename in enterViewerPage.
 }

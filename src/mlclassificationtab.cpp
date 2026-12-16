@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "mlclassificationtab.h"
 #include "mlclassifier.h"
 #include "configmanager.h"
@@ -29,22 +30,22 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
     tabLayout->setContentsMargins(12, 12, 12, 12);
 
     // === ML CLASSIFICATION SETTINGS ===
-    QGroupBox* mlGroup = new QGroupBox("ML Classification Settings", this);
+    QGroupBox* mlGroup = new QGroupBox(UILanguage::text("ML Classification Settings"), this);
     QVBoxLayout* mlLayout = new QVBoxLayout(mlGroup);
     mlLayout->setContentsMargins(12, 12, 12, 12);
     mlLayout->setSpacing(8);
 
     // Model path selector
     QHBoxLayout* modelPathLayout = new QHBoxLayout();
-    QLabel* modelPathLabel = new QLabel("Model Path:", this);
+    QLabel* modelPathLabel = new QLabel(UILanguage::text("Model Path:"), this);
     m_modelPathEdit = new QLineEdit(this);
     m_modelPathEdit->setReadOnly(true);
-    m_modelPathEdit->setPlaceholderText("Using built-in model");
+    m_modelPathEdit->setPlaceholderText(UILanguage::text("Using built-in model"));
 
-    m_browseModelButton = new QPushButton("Browse...", this);
+    m_browseModelButton = new QPushButton(UILanguage::text("Browse..."), this);
     m_browseModelButton->setFixedWidth(80);
 
-    m_useDefaultModelButton = new QPushButton("Use Default", this);
+    m_useDefaultModelButton = new QPushButton(UILanguage::text("Use Default"), this);
     m_useDefaultModelButton->setFixedWidth(100);
 
     modelPathLayout->addWidget(modelPathLabel);
@@ -59,23 +60,29 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
 #elif defined(Q_OS_MAC)
     m_providerCombo->addItem("CoreML");
 #endif
-    mlLayout->addWidget(new QLabel("ML execution provider (independent of video decoder)",this));
+    // Keep hardware identifiers language-independent when writing settings.
+    for (int i = 0; i < m_providerCombo->count(); ++i) {
+        const auto id = m_providerCombo->itemText(i);
+        m_providerCombo->setItemData(i, id);
+        m_providerCombo->setItemText(i, UILanguage::text(id));
+    }
+    mlLayout->addWidget(new QLabel(UILanguage::text("ML execution provider (independent of video decoder)"),this));
     mlLayout->addWidget(m_providerCombo);
-    m_providerFallback=new QCheckBox("Continue on CPU when selected ML provider is unavailable",this);
+    m_providerFallback=new QCheckBox(UILanguage::text("Continue on CPU when selected ML provider is unavailable"),this);
     mlLayout->addWidget(m_providerFallback);
 
-    QLabel* thresholdsLabel = new QLabel("ML Prediction Thresholds", this);
+    QLabel* thresholdsLabel = new QLabel(UILanguage::text("ML Prediction Thresholds"), this);
     thresholdsLabel->setStyleSheet("font-weight: bold; margin-top: 8px;");
     mlLayout->addWidget(thresholdsLabel);
 
     QLabel* thresholdsHelpLabel = new QLabel(
-        "The model outputs a confidence score for each class. For 'not_slide/may_be_slide' classes: Delete zone → always removed. Check zone → removed only if their 'slide' probability falls in the Delete zone. Keep zone (low confidence) → always kept.", this);
+        UILanguage::text("The model outputs a confidence score for each class. For 'not_slide/may_be_slide' classes: Delete zone → always removed. Check zone → removed only if their 'slide' probability falls in the Delete zone. Keep zone (low confidence) → always kept."), this);
     thresholdsHelpLabel->setWordWrap(true);
     thresholdsHelpLabel->setStyleSheet("color: #666; font-size: 11px; margin-bottom: 4px;");
     mlLayout->addWidget(thresholdsHelpLabel);
 
     // === not_slide thresholds ===
-    QLabel* notSlideLabel = new QLabel("'not_slide' (desktop, black screen, etc.)", this);
+    QLabel* notSlideLabel = new QLabel(UILanguage::text("'not_slide' (desktop, black screen, etc.)"), this);
     notSlideLabel->setStyleSheet("font-weight: bold; margin-top: 4px;");
     mlLayout->addWidget(notSlideLabel);
 
@@ -83,16 +90,16 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
     m_notSlideRangeSlider->setRange(0, 100);
     m_notSlideRangeSlider->setLowerValue(75);  // Default 0.75
     m_notSlideRangeSlider->setUpperValue(90);  // Default 0.90
-    m_notSlideRangeSlider->setZoneLabels("Keep", "Check", "Delete");
+    m_notSlideRangeSlider->setZoneLabels(UILanguage::text("Keep"), UILanguage::text("Check"), UILanguage::text("Delete"));
     m_notSlideRangeSlider->setMinimumHeight(50);
     mlLayout->addWidget(m_notSlideRangeSlider);
 
     // === may_be_slide thresholds ===
     {
         QHBoxLayout* maybeSlideLabelLayout = new QHBoxLayout();
-        QLabel* maybeSlideLabel = new QLabel("'may_be_slide' (PPT edit, side screen)", this);
+        QLabel* maybeSlideLabel = new QLabel(UILanguage::text("'may_be_slide' (PPT edit, side screen)"), this);
         maybeSlideLabel->setStyleSheet("font-weight: bold;");
-        m_deleteMaybeSlidesCheckBox = new QCheckBox("Delete 'may_be_slide' images", this);
+        m_deleteMaybeSlidesCheckBox = new QCheckBox(UILanguage::text("Delete 'may_be_slide' images"), this);
         maybeSlideLabelLayout->addWidget(maybeSlideLabel);
         maybeSlideLabelLayout->addStretch();
         maybeSlideLabelLayout->addWidget(m_deleteMaybeSlidesCheckBox);
@@ -103,30 +110,30 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
     m_maybeSlideRangeSlider->setRange(0, 100);
     m_maybeSlideRangeSlider->setLowerValue(75);  // Default 0.75
     m_maybeSlideRangeSlider->setUpperValue(90);  // Default 0.90
-    m_maybeSlideRangeSlider->setZoneLabels("Keep", "Check", "Delete");
+    m_maybeSlideRangeSlider->setZoneLabels(UILanguage::text("Keep"), UILanguage::text("Check"), UILanguage::text("Delete"));
     m_maybeSlideRangeSlider->setMinimumHeight(50);
     mlLayout->addWidget(m_maybeSlideRangeSlider);
 
     // Nested options under Delete may_be_slide (post-process auto-crop path).
     m_autoCropMaybeSlidesCheckBox = new QCheckBox(
-        "Auto-crop may_be_slide before delete (keep if crop succeeds)", this);
+        UILanguage::text("Auto-crop may_be_slide before delete (keep if crop succeeds)"), this);
     m_autoCropMaybeSlidesCheckBox->setToolTip(
-        "During post-processing, try Canny/YOLO auto-crop on may_be_slide frames "
+        UILanguage::text("During post-processing, try Canny/YOLO auto-crop on may_be_slide frames "
         "before trashing them. Successful crops stay as live slides with a "
-        ".extractorCrop backup.");
+        ".extractorCrop backup."));
     m_autoCropMaybeSlidesCheckBox->setStyleSheet("margin-left: 18px;");
     mlLayout->addWidget(m_autoCropMaybeSlidesCheckBox);
 
     m_postCropDedupCheckBox = new QCheckBox(
-        "Re-check pHash duplicates after auto-crop", this);
+        UILanguage::text("Re-check pHash duplicates after auto-crop"), this);
     m_postCropDedupCheckBox->setToolTip(
-        "After successful auto-crops, compare those cropped slides against "
-        "remaining slides and trash post-crop duplicates (phash_duplicate).");
+        UILanguage::text("After successful auto-crops, compare those cropped slides against "
+        "remaining slides and trash post-crop duplicates (phash_duplicate)."));
     m_postCropDedupCheckBox->setStyleSheet("margin-left: 18px;");
     mlLayout->addWidget(m_postCropDedupCheckBox);
 
     // === slide_max threshold (shared) ===
-    QLabel* slideMaxLabel = new QLabel("Max 'slide' probability (for Check zone)", this);
+    QLabel* slideMaxLabel = new QLabel(UILanguage::text("Max 'slide' probability (for Check zone)"), this);
     slideMaxLabel->setStyleSheet("font-weight: bold; margin-top: 4px;");
     mlLayout->addWidget(slideMaxLabel);
 
@@ -139,19 +146,19 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
     tabLayout->addWidget(mlGroup);
 
     // === ML CLASSIFICATION TEST ===
-    QGroupBox* mlTestGroup = new QGroupBox("Test ML Classification", this);
+    QGroupBox* mlTestGroup = new QGroupBox(UILanguage::text("Test ML Classification"), this);
     QVBoxLayout* mlTestLayout = new QVBoxLayout(mlTestGroup);
     mlTestLayout->setContentsMargins(12, 12, 12, 12);
     mlTestLayout->setSpacing(6);
 
-    m_testButton = new QPushButton("Select Image to Test", this);
+    m_testButton = new QPushButton(UILanguage::text("Select Image to Test"), this);
     mlTestLayout->addWidget(m_testButton);
 
     m_testResultText = new QTextEdit(this);
     m_testResultText->setReadOnly(true);
     m_testResultText->setMinimumHeight(100);
     m_testResultText->setMaximumHeight(120);
-    m_testResultText->setPlaceholderText("Classification results will appear here...");
+    m_testResultText->setPlaceholderText(UILanguage::text("Classification results will appear here..."));
     m_testResultText->setStyleSheet("font-family: monospace; font-size: 10px;");
     mlTestLayout->addWidget(m_testResultText);
 
@@ -171,7 +178,7 @@ MLClassificationTab::MLClassificationTab(QWidget* parent)
 
 void MLClassificationTab::load(const AppConfig& config)
 {
-    m_providerCombo->setCurrentIndex(qMax(0,m_providerCombo->findText(config.mlExecutionProvider,Qt::MatchFixedString)));
+    m_providerCombo->setCurrentIndex(qMax(0,m_providerCombo->findData(config.mlExecutionProvider,Qt::UserRole,Qt::MatchFixedString)));
     m_providerFallback->setChecked(config.mlProviderFallback);
     m_deleteMaybeSlidesCheckBox->setChecked(config.mlDeleteMaybeSlides);
     m_autoCropMaybeSlidesCheckBox->setChecked(config.mlAutoCropMaybeSlides);
@@ -179,7 +186,7 @@ void MLClassificationTab::load(const AppConfig& config)
 
     if (config.mlModelPath.startsWith(":/")) {
         m_modelPathEdit->clear();
-        m_modelPathEdit->setPlaceholderText("Using built-in model");
+        m_modelPathEdit->setPlaceholderText(UILanguage::text("Using built-in model"));
     } else {
         m_modelPathEdit->setText(config.mlModelPath);
     }
@@ -195,7 +202,7 @@ void MLClassificationTab::load(const AppConfig& config)
 
 void MLClassificationTab::store(AppConfig& config) const
 {
-    config.mlExecutionProvider=m_providerCombo->currentText();
+    config.mlExecutionProvider=m_providerCombo->currentData().toString();
     config.mlProviderFallback=m_providerFallback->isChecked();
     config.mlDeleteMaybeSlides = m_deleteMaybeSlidesCheckBox->isChecked();
     config.mlAutoCropMaybeSlides = m_autoCropMaybeSlidesCheckBox->isChecked();
@@ -223,9 +230,9 @@ void MLClassificationTab::updateMaybeSlideOptionEnabled()
 void MLClassificationTab::onBrowseModel()
 {
     QString fileName = QFileDialog::getOpenFileName(this,
-        "Select ONNX Model File",
+        UILanguage::text("Select ONNX Model File"),
         QString(),
-        "ONNX Models (*.onnx);;All Files (*)");
+        UILanguage::text("ONNX Models (*.onnx);;All Files (*)"));
 
     if (!fileName.isEmpty()) {
         m_modelPathEdit->setText(fileName);
@@ -235,23 +242,23 @@ void MLClassificationTab::onBrowseModel()
 void MLClassificationTab::onUseDefaultModel()
 {
     m_modelPathEdit->clear();
-    m_modelPathEdit->setPlaceholderText("Using built-in model");
+    m_modelPathEdit->setPlaceholderText(UILanguage::text("Using built-in model"));
 }
 
 void MLClassificationTab::onTest()
 {
     QString imagePath = QFileDialog::getOpenFileName(this,
-        "Select Image to Test",
+        UILanguage::text("Select Image to Test"),
         QString(),
-        "Images (*.jpg *.jpeg *.png *.bmp);;All Files (*)");
+        UILanguage::text("Images (*.jpg *.jpeg *.png *.bmp);;All Files (*)"));
 
     if (imagePath.isEmpty()) {
         return;
     }
 
     m_testResultText->clear();
-    m_testResultText->append("Testing ML Classification...");
-    m_testResultText->append(QString("Image: %1").arg(QFileInfo(imagePath).fileName()));
+    m_testResultText->append(UILanguage::text("Testing ML Classification..."));
+    m_testResultText->append(UILanguage::text("Image: %1").arg(QFileInfo(imagePath).fileName()));
     m_testResultText->append("----------------------------------------");
 
     QString modelPath = m_modelPathEdit->text();
@@ -270,30 +277,30 @@ void MLClassificationTab::onTest()
     MLClassifier classifier(modelPath, MLClassifier::ExecutionProvider::Auto);
 
     if (!classifier.isInitialized()) {
-        m_testResultText->append("ERROR: Failed to initialize ML classifier");
-        m_testResultText->append(QString("Reason: %1").arg(classifier.getErrorMessage()));
+        m_testResultText->append(UILanguage::text("ERROR: Failed to initialize ML classifier"));
+        m_testResultText->append(UILanguage::text("Reason: %1").arg(UILanguage::message(classifier.getErrorMessage())));
         return;
     }
 
-    m_testResultText->append(QString("Execution Provider: %1").arg(classifier.getActiveExecutionProvider()));
+    m_testResultText->append(UILanguage::text("Execution Provider: %1").arg(classifier.getActiveExecutionProvider()));
     m_testResultText->append("");
 
     ClassificationResult result = classifier.classifySingle(imagePath);
 
     if (result.error) {
-        m_testResultText->append(QString("X ERROR: %1").arg(result.errorMessage));
+        m_testResultText->append(UILanguage::text("X ERROR: %1").arg(UILanguage::message(result.errorMessage)));
         return;
     }
 
-    m_testResultText->append("CLASSIFICATION RESULTS:");
+    m_testResultText->append(UILanguage::text("CLASSIFICATION RESULTS:"));
     m_testResultText->append("----------------------------------------");
-    m_testResultText->append(QString("Predicted Class: %1").arg(result.predictedClass));
-    m_testResultText->append(QString("Confidence: %1 (%2%)")
+    m_testResultText->append(UILanguage::text("Predicted Class: %1").arg(UILanguage::text(result.predictedClass)));
+    m_testResultText->append(UILanguage::text("Confidence: %1 (%2%)")
         .arg(result.confidence, 0, 'f', 4)
         .arg(result.confidence * 100, 0, 'f', 2));
     m_testResultText->append("");
 
-    m_testResultText->append("ALL CLASS PROBABILITIES:");
+    m_testResultText->append(UILanguage::text("ALL CLASS PROBABILITIES:"));
     m_testResultText->append("----------------------------------------");
 
     QList<QPair<QString, float>> sortedProbs;
@@ -308,17 +315,17 @@ void MLClassificationTab::onTest()
         QString className = pair.first;
         float probability = pair.second;
 
-        QString indicator = (className == result.predictedClass) ? " <- PREDICTED" : "";
+        QString indicator = (className == result.predictedClass) ? UILanguage::text(" <- PREDICTED") : "";
 
         m_testResultText->append(QString("  %1: %2%%3")
-            .arg(className)
+            .arg(UILanguage::text(className))
             .arg(probability * 100, 0, 'f', 2)
             .arg(indicator));
     }
 
     // Decision logic + explanation (lives in MLClassifier, next to shouldKeepImage)
     m_testResultText->append("");
-    m_testResultText->append("2-STAGE DECISION:");
+    m_testResultText->append(UILanguage::text("2-STAGE DECISION:"));
     m_testResultText->append("----------------------------------------");
 
     MLClassifier::CategoryThresholds notSlideThresholds(notSlideHighThreshold, notSlideLowThreshold);
@@ -327,9 +334,9 @@ void MLClassificationTab::onTest()
     const QStringList decisionLines = MLClassifier::explainDecision(
         result, notSlideThresholds, maybeSlideThresholds, slideMaxThreshold, deleteMaybeSlides);
     for (const QString& line : decisionLines) {
-        m_testResultText->append(line);
+        m_testResultText->append(UILanguage::message(line));
     }
 
     m_testResultText->append("");
-    m_testResultText->append("Test completed successfully!");
+    m_testResultText->append(UILanguage::text("Test completed successfully!"));
 }

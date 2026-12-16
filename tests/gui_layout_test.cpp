@@ -19,6 +19,7 @@
 
 #include "review_files_test.h"
 #include "editor_test.h"
+#include "russian_gui.h"
 
 static bool checkButtons(MainWindow& window)
 {
@@ -118,12 +119,15 @@ int main(int argc, char** argv)
     app.setApplicationName("AutoSlides Extractor");
     app.setOrganizationName("AutoSlidesExtractor");
     app.setStyle(QStyleFactory::create("Fusion"));
+    UILanguage::install(app, "en");
     const QString captureDir = QDir::current().filePath("gui-check");
     if (!QDir().mkpath(captureDir)) return 1;
     if (!checkReviewFiles() || !checkVideoEditor(captureDir)) return 1;
     const auto base = app.font();
     for (const auto scale : {1.0, 1.25, 1.5})
         if (!checkGui(app,base,scale,captureDir)) return 1;
+    app.setFont(base);
+    if (!RussianGui::check(app, QDir(captureDir))) return 1;
     qInfo() << "Desktop GUI geometry PASS at 100%, 125%, 150% fonts; real widget captures:" << captureDir;
     return 0;
 }

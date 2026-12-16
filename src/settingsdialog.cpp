@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "settingsdialog.h"
 #include "settingsstore.h"
 #include <QProcess>
@@ -23,7 +24,7 @@
 SettingsDialog::SettingsDialog(const AppConfig& config, ConfigManager* configManager, int initialTab, QWidget *parent)
     : QDialog(parent), m_config(config), m_originalConfig(config), m_configManager(configManager)
 {
-    setWindowTitle("Settings");
+    setWindowTitle(UILanguage::text("Settings"));
     setModal(true);
     resize(590, 700);
 
@@ -73,18 +74,18 @@ void SettingsDialog::setupUI()
     setupCLITab();
 
     auto* fileRow = new QHBoxLayout;
-    auto* fileButton = new QPushButton("INI file", this);
+    auto* fileButton = new QPushButton(UILanguage::text("INI file"), this);
     fileButton->setAutoDefault(false);
     auto* fileMenu = new QMenu(fileButton);
     fileButton->setMenu(fileMenu);
-    auto* open = fileMenu->addAction("Open INI");
-    open->setToolTip("Open the current settings file in the default editor.");
-    auto* reload = fileMenu->addAction("Reload INI");
-    reload->setToolTip("Apply the changes saved in the current settings file.");
+    auto* open = fileMenu->addAction(UILanguage::text("Open INI"));
+    open->setToolTip(UILanguage::text("Open the current settings file in the default editor."));
+    auto* reload = fileMenu->addAction(UILanguage::text("Reload INI"));
+    reload->setToolTip(UILanguage::text("Apply the changes saved in the current settings file."));
     fileMenu->addSeparator();
-    auto* importIni = fileMenu->addAction("Import INI...");
-    auto* exportIni = fileMenu->addAction("Export INI...");
-    exportIni->setToolTip("Save a copy of the active INI file. Apply dialog changes first.");
+    auto* importIni = fileMenu->addAction(UILanguage::text("Import INI..."));
+    auto* exportIni = fileMenu->addAction(UILanguage::text("Export INI..."));
+    exportIni->setToolTip(UILanguage::text("Save a copy of the active INI file. Apply dialog changes first."));
     fileRow->addWidget(fileButton, 0, Qt::AlignTop);
     auto* settingsPath = new QLabel(QString("%1 · %2").arg(
         SettingsStore::modeName(), QDir::toNativeSeparators(ConfigManager::settingsFilePath())), this);
@@ -100,8 +101,8 @@ void SettingsDialog::setupUI()
 
     // === DIALOG BUTTONS ===
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    m_applyButton = new QPushButton("Apply", this);
-    m_restoreDefaultsButton = new QPushButton("Restore Defaults", this);
+    m_applyButton = new QPushButton(UILanguage::text("Apply"), this);
+    m_restoreDefaultsButton = new QPushButton(UILanguage::text("Restore Defaults"), this);
     m_buttonBox->addButton(m_applyButton, QDialogButtonBox::ApplyRole);
     m_buttonBox->addButton(m_restoreDefaultsButton, QDialogButtonBox::ResetRole);
 
@@ -117,21 +118,21 @@ void SettingsDialog::setupUI()
 void SettingsDialog::setupProcessingTab()
 {
     m_processingTab = new ProcessingTab();
-    m_tabWidget->addTab(m_processingTab, "Processing");
+    m_tabWidget->addTab(m_processingTab, UILanguage::text("Processing"));
 }
 
 void SettingsDialog::setupPostProcessingTab()
 {
     m_postProcessingTab = new PostProcessingTab();
     connect(m_postProcessingTab, &PostProcessingTab::statusMessage, this, &SettingsDialog::statusMessage);
-    m_tabWidget->addTab(m_postProcessingTab, "Post-Processing (pHash)");
+    m_tabWidget->addTab(m_postProcessingTab, UILanguage::text("Post-Processing (pHash)"));
 }
 
 void SettingsDialog::setupMLClassificationTab()
 {
 #ifdef ONNX_AVAILABLE
     m_mlClassificationTab = new MLClassificationTab();
-    m_tabWidget->addTab(m_mlClassificationTab, "Post-Processing (ML)");
+    m_tabWidget->addTab(m_mlClassificationTab, UILanguage::text("Post-Processing (ML)"));
 #endif
 }
 
@@ -139,14 +140,14 @@ void SettingsDialog::setupAutoCropTab()
 {
     m_autoCropTab = new AutoCropTab();
     connect(m_autoCropTab, &AutoCropTab::statusMessage, this, &SettingsDialog::statusMessage);
-    m_tabWidget->addTab(m_autoCropTab, "Auto Crop");
+    m_tabWidget->addTab(m_autoCropTab, UILanguage::text("Auto Crop"));
 }
 
 void SettingsDialog::setupCLITab()
 {
     m_cliTab = new CliTab();
     connect(m_cliTab, &CliTab::statusMessage, this, &SettingsDialog::statusMessage);
-    m_tabWidget->addTab(m_cliTab, "CLI");
+    m_tabWidget->addTab(m_cliTab, UILanguage::text("CLI"));
 }
 
 void SettingsDialog::updateUIFromConfig()
@@ -196,9 +197,9 @@ bool SettingsDialog::applySettings()
     updateConfigFromUI();
     if (!m_configManager->saveConfig(m_config) ||
         !m_configManager->saveExclusionList(m_postProcessingTab->exclusionList())) {
-        QMessageBox::warning(this, "Settings", "Cannot save settings to:\n" +
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot save settings to:\n") +
                              ConfigManager::settingsFilePath() +
-                             "\nIf the file was changed manually, use Reload INI before applying.");
+                             UILanguage::text("\nIf the file was changed manually, use Reload INI before applying."));
         return false;
     }
     m_originalConfig = m_config;
@@ -225,11 +226,11 @@ void SettingsDialog::onApplyClicked()
 
 void SettingsDialog::onRestoreDefaultsClicked()
 {
-    if (QMessageBox::question(this, "Restore Defaults",
-            "Reset all saved settings, including export options and the exclusion list?") != QMessageBox::Yes)
+    if (QMessageBox::question(this, UILanguage::text("Restore Defaults"),
+            UILanguage::text("Reset all saved settings, including export options and the exclusion list?")) != QMessageBox::Yes)
         return;
     if (!m_configManager->clearSettings()) {
-        QMessageBox::warning(this, "Settings", "Cannot reset the settings file.");
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot reset the settings file."));
         return;
     }
     // Create default config
@@ -249,15 +250,15 @@ void SettingsDialog::onRestoreDefaultsClicked()
 
 void SettingsDialog::onImportSettings()
 {
-    const QString path = QFileDialog::getOpenFileName(this, "Import settings",
-        QFileInfo(ConfigManager::settingsFilePath()).absolutePath(), "INI settings (*.ini)");
+    const QString path = QFileDialog::getOpenFileName(this, UILanguage::text("Import settings"),
+        QFileInfo(ConfigManager::settingsFilePath()).absolutePath(), UILanguage::text("INI settings (*.ini)"));
     if (path.isEmpty())
         return;
-    if (QMessageBox::question(this, "Import settings",
-            "Replace the saved settings with the selected INI file?") != QMessageBox::Yes)
+    if (QMessageBox::question(this, UILanguage::text("Import settings"),
+            UILanguage::text("Replace the saved settings with the selected INI file?")) != QMessageBox::Yes)
         return;
     if (!m_configManager->importSettings(path)) {
-        QMessageBox::warning(this, "Settings", "Cannot import this settings file.");
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot import this settings file."));
         return;
     }
     m_config = m_configManager->loadConfig();
@@ -269,10 +270,10 @@ void SettingsDialog::onImportSettings()
 
 void SettingsDialog::onExportSettings()
 {
-    const QString path = QFileDialog::getSaveFileName(this, "Export saved settings",
-        QDir::home().filePath("AutoSlides-settings.ini"), "INI settings (*.ini)");
+    const QString path = QFileDialog::getSaveFileName(this, UILanguage::text("Export saved settings"),
+        QDir::home().filePath("AutoSlides-settings.ini"), UILanguage::text("INI settings (*.ini)"));
     if (!path.isEmpty() && !m_configManager->exportSettings(path))
-        QMessageBox::warning(this, "Settings", "Cannot export the settings file.");
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot export the settings file."));
 }
 
 void SettingsDialog::onOpenSettingsFile()
@@ -281,7 +282,7 @@ void SettingsDialog::onOpenSettingsFile()
     // Create only the last loaded/default settings, not unsaved dialog edits.
     if (!QFileInfo(path).isFile() &&
         (!m_configManager->saveConfig(m_originalConfig) || !QFileInfo(path).isFile())) {
-        QMessageBox::warning(this, "Settings", "Cannot create settings file:\n" + path);
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot create settings file:\n") + path);
         return;
     }
     // Same semantics as PowerShell Invoke-Item -LiteralPath.
@@ -289,16 +290,16 @@ void SettingsDialog::onOpenSettingsFile()
 #ifdef Q_OS_WIN
     if (!opened) opened = QProcess::startDetached("notepad.exe", QStringList{QDir::toNativeSeparators(path)});
 #endif
-    if (!opened) QMessageBox::warning(this, "Settings", "Cannot open settings file:\n" + path);
+    if (!opened) QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot open settings file:\n") + path);
 }
 
 void SettingsDialog::onReloadSettingsFile()
 {
-    if (QMessageBox::question(this, "Reload INI",
-            "Read the current settings file and discard unsaved changes in this dialog?") != QMessageBox::Yes)
+    if (QMessageBox::question(this, UILanguage::text("Reload INI"),
+            UILanguage::text("Read the current settings file and discard unsaved changes in this dialog?")) != QMessageBox::Yes)
         return;
     if (!m_configManager->canReloadSettings()) {
-        QMessageBox::warning(this, "Settings", "Cannot read this settings file or its format is unsupported.");
+        QMessageBox::warning(this, UILanguage::text("Settings"), UILanguage::text("Cannot read this settings file or its format is unsupported."));
         return;
     }
     m_config = m_configManager->loadConfig();

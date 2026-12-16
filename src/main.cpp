@@ -10,6 +10,7 @@
 #include <QIcon>
 #endif
 #include "mainwindow.h"
+#include "uilanguage.h"
 #include "scenario.h"
 #endif
 
@@ -21,7 +22,7 @@ void setApplicationProperties()
 #ifdef AUTOSLIDES_ELECTRON_HELPER
     QCoreApplication::setApplicationVersion(QStringLiteral(AUTOSLIDES_HELPER_VERSION));
 #else
-    QCoreApplication::setApplicationVersion(QStringLiteral("2.2.3"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("2.3.0"));
 #endif
     QCoreApplication::setOrganizationName(QStringLiteral("AutoSlidesExtractor"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("autoslidesextractor.com"));
@@ -110,6 +111,8 @@ int main(int argc, char *argv[])
 
     // Set a modern style
     app.setStyle(QStyleFactory::create("Fusion"));
+
+    UILanguage::install(app);
 
     // Create main window
     MainWindow window;

@@ -1,3 +1,4 @@
+#include "uilanguage.h"
 #include "processingtab.h"
 #include "configmanager.h"
 
@@ -17,7 +18,7 @@ ProcessingTab::ProcessingTab(QWidget* parent)
     tabLayout->setSpacing(12);
     tabLayout->setContentsMargins(12, 12, 12, 12);
 
-    auto* decoderGroup=new QGroupBox("Video decoder (independent of ML)",this);
+    auto* decoderGroup=new QGroupBox(UILanguage::text("Video decoder (independent of ML)"),this);
     auto* decoderLayout=new QVBoxLayout(decoderGroup);
     m_decoderCombo=new QComboBox(decoderGroup);
     m_decoderCombo->addItems({"Auto","CPU","CUDA"});
@@ -28,31 +29,37 @@ ProcessingTab::ProcessingTab(QWidget* parent)
 #elif defined(Q_OS_LINUX)
     m_decoderCombo->addItems({"VAAPI","VDPAU"});
 #endif
-    m_decoderFallback=new QCheckBox("Continue on CPU if requested accelerator cannot decode",decoderGroup);
+    // Keep hardware identifiers language-independent when writing settings.
+    for (int i = 0; i < m_decoderCombo->count(); ++i) {
+        const auto id = m_decoderCombo->itemText(i);
+        m_decoderCombo->setItemData(i, id);
+        m_decoderCombo->setItemText(i, UILanguage::text(id));
+    }
+    m_decoderFallback=new QCheckBox(UILanguage::text("Continue on CPU if requested accelerator cannot decode"),decoderGroup);
     decoderLayout->addWidget(m_decoderCombo);decoderLayout->addWidget(m_decoderFallback);
     tabLayout->addWidget(decoderGroup);
 
     // === SSIM THRESHOLD SETTINGS ===
-    QGroupBox* ssimGroup = new QGroupBox("SSIM Threshold", this);
+    QGroupBox* ssimGroup = new QGroupBox(UILanguage::text("SSIM Threshold"), this);
     QGridLayout* ssimLayout = new QGridLayout(ssimGroup);
     ssimLayout->setContentsMargins(12, 12, 12, 12);
     ssimLayout->setSpacing(8);
 
-    QLabel* ssimPresetLabel = new QLabel("Preset:", this);
+    QLabel* ssimPresetLabel = new QLabel(UILanguage::text("Preset:"), this);
     m_ssimPresetCombo = new QComboBox(this);
-    m_ssimPresetCombo->addItem("Strict (0.999)", static_cast<int>(SSIMPreset::Strict));
-    m_ssimPresetCombo->addItem("Normal (0.9985)", static_cast<int>(SSIMPreset::Normal));
-    m_ssimPresetCombo->addItem("Loose (0.998)", static_cast<int>(SSIMPreset::Loose));
-    m_ssimPresetCombo->addItem("Custom", static_cast<int>(SSIMPreset::Custom));
+    m_ssimPresetCombo->addItem(UILanguage::text("Strict (0.999)"), static_cast<int>(SSIMPreset::Strict));
+    m_ssimPresetCombo->addItem(UILanguage::text("Normal (0.9985)"), static_cast<int>(SSIMPreset::Normal));
+    m_ssimPresetCombo->addItem(UILanguage::text("Loose (0.998)"), static_cast<int>(SSIMPreset::Loose));
+    m_ssimPresetCombo->addItem(UILanguage::text("Custom"), static_cast<int>(SSIMPreset::Custom));
 
-    QLabel* customSSIMLabel = new QLabel("Custom Value:", this);
+    QLabel* customSSIMLabel = new QLabel(UILanguage::text("Custom Value:"), this);
     m_customSSIMSpinBox = new QDoubleSpinBox(this);
     m_customSSIMSpinBox->setRange(0.900, 0.9999);
     m_customSSIMSpinBox->setDecimals(4);
     m_customSSIMSpinBox->setSingleStep(0.0001);
     m_customSSIMSpinBox->setEnabled(false);
 
-    QLabel* ssimHelpLabel = new QLabel("Higher global structural similarity threshold indicate stricter matching. Note that a minor change of 0.001 can significantly impact performance.", this);
+    QLabel* ssimHelpLabel = new QLabel(UILanguage::text("Higher global structural similarity threshold indicate stricter matching. Note that a minor change of 0.001 can significantly impact performance."), this);
     ssimHelpLabel->setWordWrap(true);
     ssimHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
 
@@ -65,31 +72,31 @@ ProcessingTab::ProcessingTab(QWidget* parent)
     tabLayout->addWidget(ssimGroup);
 
     // === DOWNSAMPLING SETTINGS ===
-    QGroupBox* downsamplingGroup = new QGroupBox("Downsampling", this);
+    QGroupBox* downsamplingGroup = new QGroupBox(UILanguage::text("Downsampling"), this);
     QGridLayout* downsamplingLayout = new QGridLayout(downsamplingGroup);
     downsamplingLayout->setContentsMargins(12, 12, 12, 12);
     downsamplingLayout->setSpacing(8);
 
-    m_enableDownsamplingCheckBox = new QCheckBox("Enable Downsampling", this);
+    m_enableDownsamplingCheckBox = new QCheckBox(UILanguage::text("Enable Downsampling"), this);
 
-    QLabel* presetLabel = new QLabel("Preset:", this);
+    QLabel* presetLabel = new QLabel(UILanguage::text("Preset:"), this);
     m_downsamplePresetCombo = new QComboBox(this);
     m_downsamplePresetCombo->addItem("480p");
     m_downsamplePresetCombo->addItem("360p");
     m_downsamplePresetCombo->addItem("270p");
-    m_downsamplePresetCombo->addItem("Custom");
+    m_downsamplePresetCombo->addItem(UILanguage::text("Custom"));
 
-    QLabel* widthLabel = new QLabel("Width:", this);
+    QLabel* widthLabel = new QLabel(UILanguage::text("Width:"), this);
     m_downsampleWidthSpinBox = new QSpinBox(this);
     m_downsampleWidthSpinBox->setRange(160, 1920);
     m_downsampleWidthSpinBox->setSingleStep(10);
 
-    QLabel* heightLabel = new QLabel("Height:", this);
+    QLabel* heightLabel = new QLabel(UILanguage::text("Height:"), this);
     m_downsampleHeightSpinBox = new QSpinBox(this);
     m_downsampleHeightSpinBox->setRange(90, 1080);
     m_downsampleHeightSpinBox->setSingleStep(10);
 
-    QLabel* downsamplingHelpLabel = new QLabel("Downsampling with anti-aliasing is performed to mitigate artifacts when calculating SSIM, thereby improving image detection accuracy.", this);
+    QLabel* downsamplingHelpLabel = new QLabel(UILanguage::text("Downsampling with anti-aliasing is performed to mitigate artifacts when calculating SSIM, thereby improving image detection accuracy."), this);
     downsamplingHelpLabel->setWordWrap(true);
     downsamplingHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
 
@@ -105,18 +112,18 @@ ProcessingTab::ProcessingTab(QWidget* parent)
     tabLayout->addWidget(downsamplingGroup);
 
     // === CHUNK SIZE SETTINGS ===
-    QGroupBox* chunkGroup = new QGroupBox("Memory Optimization", this);
+    QGroupBox* chunkGroup = new QGroupBox(UILanguage::text("Memory Optimization"), this);
     QGridLayout* chunkLayout = new QGridLayout(chunkGroup);
     chunkLayout->setContentsMargins(12, 12, 12, 12);
     chunkLayout->setSpacing(8);
 
-    QLabel* chunkSizeLabel = new QLabel("Chunk Size:", this);
+    QLabel* chunkSizeLabel = new QLabel(UILanguage::text("Chunk Size:"), this);
     m_chunkSizeSpinBox = new QSpinBox(this);
     m_chunkSizeSpinBox->setRange(100, 2000);
     m_chunkSizeSpinBox->setSingleStep(50);
-    m_chunkSizeSpinBox->setSuffix(" frames");
+    m_chunkSizeSpinBox->setSuffix(UILanguage::text(" frames"));
 
-    QLabel* chunkHelpLabel = new QLabel("Number of frames processed at once. Smaller values use less memory but may be slower. Larger values are faster but use more memory.", this);
+    QLabel* chunkHelpLabel = new QLabel(UILanguage::text("Number of frames processed at once. Smaller values use less memory but may be slower. Larger values are faster but use more memory."), this);
     chunkHelpLabel->setWordWrap(true);
     chunkHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
 
@@ -127,24 +134,24 @@ ProcessingTab::ProcessingTab(QWidget* parent)
     tabLayout->addWidget(chunkGroup);
 
     // === OUTPUT SETTINGS ===
-    QGroupBox* outputGroup = new QGroupBox("Output Settings", this);
+    QGroupBox* outputGroup = new QGroupBox(UILanguage::text("Output Settings"), this);
     QGridLayout* outputLayout = new QGridLayout(outputGroup);
     outputLayout->setContentsMargins(12, 12, 12, 12);
     outputLayout->setSpacing(8);
 
-    QLabel* jpegQualityLabel = new QLabel("JPEG Quality:", this);
+    QLabel* jpegQualityLabel = new QLabel(UILanguage::text("JPEG Quality:"), this);
     m_jpegQualitySpinBox = new QSpinBox(this);
     m_jpegQualitySpinBox->setRange(1, 100);
     m_jpegQualitySpinBox->setSingleStep(5);
     m_jpegQualitySpinBox->setValue(95);
 
-    m_writeTimelineCheckBox = new QCheckBox("Write timeline.json (media time map)", this);
+    m_writeTimelineCheckBox = new QCheckBox(UILanguage::text("Write timeline.json (media time map)"), this);
     m_writeTimelineCheckBox->setChecked(true);
 
     QLabel* outputHelpLabel = new QLabel(
-        "Higher JPEG values produce better quality images but larger file sizes. "
+        UILanguage::text("Higher JPEG values produce better quality images but larger file sizes. "
         "timeline.json records media times for each saved slide so players can map "
-        "video time to the current image.",
+        "video time to the current image."),
         this);
     outputHelpLabel->setWordWrap(true);
     outputHelpLabel->setStyleSheet("color: #666; font-size: 11px;");
@@ -175,7 +182,7 @@ void ProcessingTab::load(const AppConfig& config)
     m_customSSIMSpinBox->setValue(config.customSSIMThreshold);
     onSSIMPresetChanged(); // Update custom spinbox state
 
-    m_decoderCombo->setCurrentIndex(qMax(0,m_decoderCombo->findText(config.videoDecoder,Qt::MatchFixedString)));
+    m_decoderCombo->setCurrentIndex(qMax(0,m_decoderCombo->findData(config.videoDecoder,Qt::UserRole,Qt::MatchFixedString)));
     m_decoderFallback->setChecked(config.videoDecoderFallback);
     m_chunkSizeSpinBox->setValue(config.chunkSize);
     m_jpegQualitySpinBox->setValue(config.jpegQuality);
@@ -192,7 +199,7 @@ void ProcessingTab::store(AppConfig& config) const
 {
     config.ssimPreset = static_cast<SSIMPreset>(m_ssimPresetCombo->currentData().toInt());
     config.customSSIMThreshold = m_customSSIMSpinBox->value();
-    config.videoDecoder=m_decoderCombo->currentText();
+    config.videoDecoder=m_decoderCombo->currentData().toString();
     config.videoDecoderFallback=m_decoderFallback->isChecked();
     config.chunkSize = m_chunkSizeSpinBox->value();
     config.jpegQuality = m_jpegQualitySpinBox->value();

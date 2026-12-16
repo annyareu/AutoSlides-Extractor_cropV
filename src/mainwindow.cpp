@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "uilanguage.h"
 #include "scenario.h"
 #include "motionreview.h"
 #include "motionmap.h"
@@ -30,15 +31,15 @@ namespace {
 bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegions& regions)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle("Select Analysis Areas");
+    dialog.setWindowTitle(UILanguage::text("Select Analysis Areas"));
     dialog.resize(1040, 680);
     auto* layout = new QVBoxLayout(&dialog);
     auto* help = new QLabel(
-        "Drag a rectangle, then click Add Include or Add Exclude. "
+        UILanguage::text("Drag a rectangle, then click Add Include or Add Exclude. "
         "Drag inside the selection to move it; drag its edges or handles to resize. "
         "Double-click an area in the list to edit it. Green is included; red is excluded. "
         "Without includes, the whole frame is analyzed except exclusions. "
-        "Saved screenshots retain the full frame.", &dialog);
+        "Saved screenshots retain the full frame."), &dialog);
     help->setWordWrap(true);
     layout->addWidget(help);
     auto* previewRow = new QHBoxLayout;
@@ -46,10 +47,10 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     time->setRange(0, 7 * 24 * 3600);
     time->setDecimals(1);
     time->setValue(30.0);
-    time->setSuffix(" s");
-    auto* fromVideo = new QPushButton("Frame from Video", &dialog);
-    auto* fromImage = new QPushButton("Load Screenshot (JPG / PNG)", &dialog);
-    previewRow->addWidget(new QLabel("Preview time:", &dialog));
+    time->setSuffix(UILanguage::text(" s"));
+    auto* fromVideo = new QPushButton(UILanguage::text("Frame from Video"), &dialog);
+    auto* fromImage = new QPushButton(UILanguage::text("Load Screenshot (JPG / PNG)"), &dialog);
+    previewRow->addWidget(new QLabel(UILanguage::text("Preview time:"), &dialog));
     previewRow->addWidget(time);
     previewRow->addWidget(fromVideo);
     previewRow->addWidget(fromImage);
@@ -63,13 +64,13 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     auto* side = new QVBoxLayout;
     auto* list = new QListWidget(&dialog);
     list->setMinimumWidth(220);
-    auto* addInclude = new QPushButton("Add Include Area", &dialog);
-    auto* addExclude = new QPushButton("Add Exclude Area", &dialog);
-    auto* edit = new QPushButton("Edit Selected Area", &dialog);
-    auto* discard = new QPushButton("Discard Selection / Edit", &dialog);
-    auto* remove = new QPushButton("Remove Selected Area", &dialog);
-    auto* clear = new QPushButton("Clear All (Full Frame)", &dialog);
-    side->addWidget(new QLabel("Analysis areas", &dialog));
+    auto* addInclude = new QPushButton(UILanguage::text("Add Include Area"), &dialog);
+    auto* addExclude = new QPushButton(UILanguage::text("Add Exclude Area"), &dialog);
+    auto* edit = new QPushButton(UILanguage::text("Edit Selected Area"), &dialog);
+    auto* discard = new QPushButton(UILanguage::text("Discard Selection / Edit"), &dialog);
+    auto* remove = new QPushButton(UILanguage::text("Remove Selected Area"), &dialog);
+    auto* clear = new QPushButton(UILanguage::text("Clear All (Full Frame)"), &dialog);
+    side->addWidget(new QLabel(UILanguage::text("Analysis areas"), &dialog));
     side->addWidget(list, 1);
     side->addWidget(addInclude);
     side->addWidget(addExclude);
@@ -83,7 +84,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     status->setWordWrap(true);
     layout->addWidget(status);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText("Apply");
+    buttons->button(QDialogButtonBox::Ok)->setText(UILanguage::text("Apply"));
     layout->addWidget(buttons);
 
     AnalysisRegions draft = regions;
@@ -98,23 +99,23 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         auto fill = [&](const QVector<QRect>& source, QVector<QRect>& overlays, const QString& type) {
             for (int i = 0; i < source.size(); ++i) {
                 const QRect& r = source[i];
-                list->addItem(QString("%1 %2: %3,%4; %5 x %6")
+                list->addItem(UILanguage::text("%1 %2: %3,%4; %5 x %6")
                     .arg(type).arg(i + 1).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()));
                 if (!previewSize.isEmpty()) overlays.append(draft.scaledRect(r, previewSize));
             }
         };
-        fill(draft.includes, includes, "Include");
-        fill(draft.exclusions, excludes, "Exclude");
+        fill(draft.includes, includes, UILanguage::text("Include"));
+        fill(draft.exclusions, excludes, UILanguage::text("Exclude"));
         view->setAnalysisOverlays(includes, excludes, editingRow);
         if (selectedRow >= 0 && selectedRow < list->count()) list->setCurrentRow(selectedRow);
         addInclude->setEnabled(editingRow < 0);
         addExclude->setEnabled(editingRow < 0);
         remove->setEnabled(editingRow < 0);
-        edit->setText(editingRow < 0 ? "Edit Selected Area" : "Save Area Changes");
-        status->setText(QString("%1 include / %2 exclude. %3")
+        edit->setText(editingRow < 0 ? UILanguage::text("Edit Selected Area") : UILanguage::text("Save Area Changes"));
+        status->setText(UILanguage::text("%1 include / %2 exclude. %3")
             .arg(draft.includes.size()).arg(draft.exclusions.size())
-            .arg(draft.valid() ? (draft.active() ? "Full screenshots will be saved." : "Full frame analysis.")
-                               : "Invalid selection: no pixels remain to analyze."));
+            .arg(draft.valid() ? (draft.active() ? UILanguage::text("Full screenshots will be saved.") : UILanguage::text("Full frame analysis."))
+                               : UILanguage::text("Invalid selection: no pixels remain to analyze.")));
     };
     auto installPreview = [&](const QPixmap& pix) {
         if (pix.isNull()) return false;
@@ -123,8 +124,8 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         check.includes.append(QRect(QPoint(0, 0), pix.size()));
         if ((!videoSize.isEmpty() && !check.matchesAspect(videoSize)) ||
             (draft.active() && !draft.matchesAspect(pix.size()))) {
-            QMessageBox::warning(&dialog, "Frame size mismatch",
-                                 "Use a screenshot of the complete video frame, without player controls or cropped edges.");
+            QMessageBox::warning(&dialog, UILanguage::text("Frame size mismatch"),
+                                 UILanguage::text("Use a screenshot of the complete video frame, without player controls or cropped edges."));
             return false;
         }
         // Carry the current selection over to another preview of the same
@@ -170,15 +171,15 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
             if (installPreview(QPixmap::fromImage(image.copy()))) return;
         }
         if (showError)
-            QMessageBox::warning(&dialog, "Preview unavailable",
-                "Try another time or load a full-frame screenshot.\n" + error);
+            QMessageBox::warning(&dialog, UILanguage::text("Preview unavailable"),
+                UILanguage::text("Try another time or load a full-frame screenshot.\n") + UILanguage::message(error));
         else
-            status->setText("Video preview unavailable. Try another time or load a full-frame screenshot.");
+            status->setText(UILanguage::text("Video preview unavailable. Try another time or load a full-frame screenshot."));
     };
     auto addArea = [&](bool include) {
         if (editingRow >= 0) return;
         if (previewSize.isEmpty() || !view->hasSelection()) {
-            QMessageBox::information(&dialog, "Select a rectangle", "Drag a rectangle on the preview first.");
+            QMessageBox::information(&dialog, UILanguage::text("Select a rectangle"), UILanguage::text("Drag a rectangle on the preview first."));
             return;
         }
         if (!draft.active()) draft.referenceSize = previewSize;
@@ -192,12 +193,12 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     };
     QObject::connect(fromVideo, &QPushButton::clicked, &dialog, [&] { loadVideo(true); });
     QObject::connect(fromImage, &QPushButton::clicked, &dialog, [&] {
-        const QString path = QFileDialog::getOpenFileName(&dialog, "Select full-frame screenshot", {},
-                                                         "Images (*.jpg *.jpeg *.png *.bmp *.webp)");
+        const QString path = QFileDialog::getOpenFileName(&dialog, UILanguage::text("Select full-frame screenshot"), {},
+                                                         UILanguage::text("Images (*.jpg *.jpeg *.png *.bmp *.webp)"));
         if (path.isEmpty()) return;
         QPixmap pix(path);
         if (pix.isNull()) {
-            QMessageBox::warning(&dialog, "Cannot load screenshot", "The selected file is not a readable image.");
+            QMessageBox::warning(&dialog, UILanguage::text("Cannot load screenshot"), UILanguage::text("The selected file is not a readable image."));
             return;
         }
         pix.setDevicePixelRatio(1.0);
@@ -208,7 +209,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     auto saveEdit = [&]() -> bool {
         if (editingRow < 0) return true;
         if (!view->hasSelection() || previewSize.isEmpty()) {
-            QMessageBox::information(&dialog, "Select a rectangle", "Adjust the selected area or discard the edit.");
+            QMessageBox::information(&dialog, UILanguage::text("Select a rectangle"), UILanguage::text("Adjust the selected area or discard the edit."));
             return false;
         }
         AnalysisRegions previewCoordinates;
@@ -227,8 +228,8 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
         const int row = list->currentRow();
         if (row < 0 || previewSize.isEmpty()) return;
         if (view->hasSelection()) {
-            QMessageBox::information(&dialog, "Unassigned selection",
-                "Add the current rectangle or discard it before editing another area.");
+            QMessageBox::information(&dialog, UILanguage::text("Unassigned selection"),
+                UILanguage::text("Add the current rectangle or discard it before editing another area."));
             return;
         }
         editingRow = row;
@@ -236,7 +237,7 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
             : draft.exclusions[row - draft.includes.size()];
         view->setInitialSelection(draft.scaledRect(r, previewSize));
         refresh();
-        status->setText("Move or resize the selected area, then click Save Area Changes or Apply.");
+        status->setText(UILanguage::text("Move or resize the selected area, then click Save Area Changes or Apply."));
     };
     QObject::connect(edit, &QPushButton::clicked, &dialog, [&] { beginEdit(); });
     QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, [&](QListWidgetItem*) {
@@ -267,12 +268,12 @@ bool editAnalysisRegions(QWidget* parent, const QString& videoPath, AnalysisRegi
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (!saveEdit()) return;
         if (view->hasSelection()) {
-            QMessageBox::information(&dialog, "Unassigned rectangle",
-                "Click Add Include or Add Exclude for the current rectangle, or discard the selection.");
+            QMessageBox::information(&dialog, UILanguage::text("Unassigned rectangle"),
+                UILanguage::text("Click Add Include or Add Exclude for the current rectangle, or discard the selection."));
             return;
         }
         if (!draft.valid() || (!videoSize.isEmpty() && !draft.matchesAspect(videoSize))) {
-            QMessageBox::warning(&dialog, "Invalid analysis areas", "At least part of the full frame must remain included.");
+            QMessageBox::warning(&dialog, UILanguage::text("Invalid analysis areas"), UILanguage::text("At least part of the full frame must remain included."));
             return;
         }
         dialog.accept();
@@ -312,7 +313,11 @@ MainWindow::MainWindow(QWidget *parent)
     updateControlButtons();
     updateQueueTable();
 
-    setWindowTitle("AutoSlides Extractor v2.2.3");
+    setWindowTitle("AutoSlides Extractor v2.3.0");
+    for (auto* label : {m_analysisAreaLabel, m_mlModelInfoLabel,
+                        m_frameExtractionPercentLabel, m_slideProcessingPercentLabel})
+        label->setProperty("_aseDynamic", true);
+    UILanguage::refresh(this);
     // Respect the actual layout (including font/DPI-dependent button heights),
     // rather than forcing a smaller window than its contents can occupy.
     ensurePolished();
@@ -424,6 +429,27 @@ void MainWindow::setupOutputDirectorySection()
 
     layout->addWidget(m_outputDirEdit, 1);
     layout->addWidget(m_outputDirBrowseButton);
+    auto* language = new QPushButton(m_outputGroup);
+    language->setObjectName("uiLanguage");
+    const auto setLanguageCaption = [language] {
+        language->setText(UILanguage::russian() ? QStringLiteral("English") : QStringLiteral("Русский"));
+    };
+    setLanguageCaption();
+    connect(language, &QPushButton::clicked, this, [this, setLanguageCaption] {
+        const bool saved = UILanguage::toggle();
+        setLanguageCaption();
+        UILanguage::refresh(this);
+        updateControlButtons();
+        updateMLModelInfo();
+        updateQueueTable();
+        m_statusText->clear();
+        for (const auto& line : m_statusHistory)
+            m_statusText->append(UILanguage::message(line));
+        if (!saved)
+            QMessageBox::warning(this, UILanguage::text("Cannot change language"),
+                UILanguage::text("Check translations/ru.json and write access to settings.ini."));
+    });
+    layout->addWidget(language);
 
     m_leftLayout->addWidget(m_outputGroup, 0);  // No vertical stretch - fixed height
 }
@@ -473,7 +499,8 @@ void MainWindow::setupVideoInputSection()
         }
         video->captureMode=CaptureMode(index);
         queueNewPass(row);
-        m_statusText->append(video->fileName+" — "+m_captureMode->currentText());
+        const QStringList modes{"Slides only", "Auto Motion Capture", "Apply saved edits"};
+        logMessage(video->fileName + " — " + modes.value(index));
     });
     connect(m_videoEditor,&QPushButton::clicked,this,[this]{
         if(m_processingThread->isRunning())return;
@@ -487,7 +514,7 @@ void MainWindow::setupVideoInputSection()
         if(runMotionReview(this,video->filePath,video->analysisRegions,target,fallback,report)){
             video->captureMode=CaptureMode::Reviewed;
             queueNewPass(row);
-            m_statusText->append("Edits attached to "+video->fileName+
+            logMessage("Edits attached to "+video->fileName+
                 ". Start creates a new MP4. Choose Auto Motion Capture to ignore edits.");
         }
     });
@@ -497,7 +524,7 @@ void MainWindow::setupVideoInputSection()
     connect(scenarios,&QPushButton::clicked,this,[this]{
         if(m_processingThread->isRunning())return;
         auto* video=m_videoQueue->getVideo(m_queueTable->currentRow());
-        if(!video){QMessageBox::information(this,"Scenarios","Select a video first.");return;}
+        if(!video){QMessageBox::information(this,UILanguage::text("Scenarios"),UILanguage::text("Select a video first."));return;}
         ASEScenario::dialog(this,video->filePath,m_outputDirEdit->text(),video->analysisRegions);
     });
     m_leftLayout->addWidget(m_videoInputGroup, 0);  // No vertical stretch - fixed height
@@ -584,7 +611,7 @@ void MainWindow::setupQueueSection()
     m_queueTable->setColumnWidth(COL_EXTRACTED, 75);   // Extracted: 75px
     m_queueTable->setColumnWidth(COL_PHASH, 60);       // - pHash: 60px
     m_queueTable->setColumnWidth(COL_ML, 50);          // - ML: 50px
-    m_queueTable->setColumnWidth(COL_SAVED, 55);       // Saved: 55px
+    m_queueTable->setColumnWidth(COL_SAVED, 75);       // Saved: 55px
 
     m_queueTable->setMinimumHeight(qMax(70, header->sizeHint().height() +
         2 * m_queueTable->verticalHeader()->defaultSectionSize() + 2 * m_queueTable->frameWidth()));
@@ -640,6 +667,12 @@ void MainWindow::setupProgressSection()
     slideLayout->addLayout(slideProgressLayout);
 
     mainLayout->addLayout(slideLayout, 1);
+}
+
+void MainWindow::logMessage(const QString& message)
+{
+    m_statusHistory.append(message);
+    m_statusText->append(UILanguage::message(message));
 }
 
 void MainWindow::setupStatusSection()
@@ -850,7 +883,7 @@ void MainWindow::saveConfiguration()
 #endif
 
     if (!m_configManager->saveConfig(m_config))
-        m_statusText->append("Cannot save settings: " + ConfigManager::settingsFilePath());
+        logMessage("Cannot save settings: " + ConfigManager::settingsFilePath());
 }
 
 
@@ -869,18 +902,18 @@ void MainWindow::onAddVideosClicked()
 {
     if (m_processingThread->isRunning()) return;
     QStringList fileNames = QFileDialog::getOpenFileNames(this,
-        "Select Video Files",
+        UILanguage::text("Select Video Files"),
         QString(),
-        "Video Files (*.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm);;All Files (*)");
+        UILanguage::text("Video Files (*.mp4 *.avi *.mov *.mkv *.wmv *.flv *.webm);;All Files (*)"));
 
     for (const QString& fileName : fileNames) {
         int index = m_videoQueue->addVideo(fileName);
         if (index >= 0) {
-            m_statusText->append(QString("Added video: %1").arg(QFileInfo(fileName).fileName()));
+            logMessage(QString("Added video: %1").arg(QFileInfo(fileName).fileName()));
             m_queueTable->setCurrentCell(index, COL_FILENAME);
             m_queueTable->selectRow(index);
         } else {
-            m_statusText->append(QString("Failed to add video: %1").arg(QFileInfo(fileName).fileName()));
+            logMessage(QString("Failed to add video: %1").arg(QFileInfo(fileName).fileName()));
         }
     }
 }
@@ -894,9 +927,9 @@ void MainWindow::onRemoveVideoClicked()
         if (video) {
             QString fileName = video->fileName;
             if (m_videoQueue->removeVideo(currentRow)) {
-                m_statusText->append(QString("Removed video: %1").arg(fileName));
+                logMessage(QString("Removed video: %1").arg(fileName));
             } else {
-                m_statusText->append(QString("Cannot remove video (currently processing): %1").arg(fileName));
+                logMessage(QString("Cannot remove video (currently processing): %1").arg(fileName));
             }
         }
     }
@@ -913,7 +946,7 @@ void MainWindow::queueNewPass(int row)
         video->extractedSlides=0;
         video->startTime={};video->endTime={};video->processingTimeSeconds=0;
         m_videoQueue->updateStatus(row,ProcessingStatus::Queued);
-        m_statusText->append("Queued a new pass. Existing results will stay in "+video->outputDirectory);
+        logMessage("Queued a new pass. Existing results will stay in "+video->outputDirectory);
     }
     updateControlButtons();
 }
@@ -928,7 +961,7 @@ void MainWindow::onSetAnalysisAreaClicked()
     if (!editAnalysisRegions(this, video->filePath, areas)) return;
     video->analysisRegions = areas;
     queueNewPass(row);
-    m_statusText->append(QString("Analysis areas for %1: %2 include, %3 exclude")
+    logMessage(QString("Analysis areas for %1: %2 include, %3 exclude")
                         .arg(video->fileName).arg(areas.includes.size()).arg(areas.exclusions.size()));
     updateControlButtons();
 }
@@ -968,7 +1001,7 @@ void MainWindow::onResetClicked()
     }
 
     m_videoQueue->clearCompleted();
-    m_statusText->append("Queue reset - cleared completed and error items");
+    logMessage("Queue reset - cleared completed and error items");
 
     // Update queue table to reflect cleared items
     updateQueueTable();
@@ -977,7 +1010,7 @@ void MainWindow::onResetClicked()
 void MainWindow::onOutputDirBrowseClicked()
 {
     QString dir = QFileDialog::getExistingDirectory(this,
-        "Select Output Directory",
+        UILanguage::text("Select Output Directory"),
         m_outputDirEdit->text());
 
     if (!dir.isEmpty()) {
@@ -989,12 +1022,12 @@ void MainWindow::onSettingsClicked()
 {
     SettingsDialog dialog(m_config, m_configManager.get(), 0, this);
     connect(&dialog, &SettingsDialog::statusMessage, this, [this](const QString& message) {
-        m_statusText->append(message);
+        logMessage(message);
     });
     connect(&dialog, &SettingsDialog::configApplied, this, [this]() {
         loadConfiguration();
         m_processingThread->updateConfig(m_config);
-        m_statusText->append("Settings updated");
+        logMessage("Settings updated");
     });
     dialog.exec();
 }
@@ -1002,19 +1035,19 @@ void MainWindow::onSettingsClicked()
 // Processing thread slots
 void MainWindow::onProcessingStarted()
 {
-    m_statusText->append("Processing started");
+    logMessage("Processing started");
     updateControlButtons();
 }
 
 void MainWindow::onProcessingPaused()
 {
-    m_statusText->append("Processing paused");
+    logMessage("Processing paused");
     updateControlButtons();
 }
 
 void MainWindow::onProcessingStopped()
 {
-    m_statusText->append("Processing stopped");
+    logMessage("Processing stopped");
     updateControlButtons();
     resetProgressBars(-1);
 }
@@ -1023,7 +1056,7 @@ void MainWindow::onVideoProcessingStarted(int videoIndex)
 {
     VideoQueueItem* video = m_videoQueue->getVideo(videoIndex);
     if (video) {
-        m_statusText->append(QString("Started processing: %1").arg(video->fileName));
+        logMessage(QString("Started processing: %1").arg(video->fileName));
         resetProgressBars(videoIndex);
     }
 }
@@ -1032,10 +1065,10 @@ void MainWindow::onVideoProcessingCompleted(int videoIndex, int slidesExtracted)
 {
     VideoQueueItem* video = m_videoQueue->getVideo(videoIndex);
     if (video) {
-        m_statusText->append(QString("Completed: %1 (%2 slides extracted)")
+        logMessage(QString("Completed: %1 (%2 slides extracted)")
                            .arg(video->fileName).arg(slidesExtracted));
 
-        if(!video->decodeReport.isEmpty())m_statusText->append("Decode warnings: "+video->decodeReport);
+        if(!video->decodeReport.isEmpty())logMessage("Decode warnings: "+video->decodeReport);
         // Perform post-processing if enabled
         if (m_config.enablePostProcessing) {
             performPostProcessing(videoIndex);
@@ -1047,7 +1080,7 @@ void MainWindow::onVideoProcessingError(int videoIndex, const QString& error)
 {
     VideoQueueItem* video = m_videoQueue->getVideo(videoIndex);
     if (video) {
-        m_statusText->append(QString("Error processing %1: %2")
+        logMessage(QString("Error processing %1: %2")
                            .arg(video->fileName).arg(error));
     }
 }
@@ -1072,7 +1105,7 @@ void MainWindow::onSlideDetectionProgress(int videoIndex, int current, int total
 void MainWindow::onVideoInfoLogged(int videoIndex, const QString& info)
 {
     Q_UNUSED(videoIndex)
-    m_statusText->append(info);
+    logMessage(info);
 }
 
 // Video queue slots
@@ -1157,11 +1190,11 @@ void MainWindow::updateControlButtons()
     m_videoEditor->setEnabled(!isProcessing && selected);
     m_captureMode->setEnabled(!isProcessing && selected);
     m_captureMode->setCurrentIndex(selected ? int(selected->captureMode) : -1);
-    m_analysisAreaLabel->setText(!selected ? "Select a video" :
+    m_analysisAreaLabel->setText(!selected ? UILanguage::text("Select a video") :
         selected->analysisRegions.active()
-            ? QString("%1 include / %2 exclude").arg(selected->analysisRegions.includes.size())
+            ? UILanguage::text("%1 include / %2 exclude").arg(selected->analysisRegions.includes.size())
                                                .arg(selected->analysisRegions.exclusions.size())
-            : QStringLiteral("Full frame"));
+            : UILanguage::text("Full frame"));
 }
 
 void MainWindow::updateQueueTable()
@@ -1190,7 +1223,7 @@ void MainWindow::populateQueueRow(int row, const VideoQueueItem& video)
         ? QString::number(video.processingTimeSeconds, 'f', 1) : QStringLiteral("-");
 
     m_queueTable->setItem(row, COL_FILENAME, new QTableWidgetItem(video.fileName));
-    m_queueTable->setItem(row, COL_STATUS, new QTableWidgetItem(VideoQueue::getStatusString(video.status)));
+    m_queueTable->setItem(row, COL_STATUS, new QTableWidgetItem(UILanguage::text(VideoQueue::getStatusString(video.status))));
     m_queueTable->setItem(row, COL_TIME, new QTableWidgetItem(timeStr));
     m_queueTable->setItem(row, COL_EXTRACTED, new QTableWidgetItem(QString::number(video.extractedSlides)));
     m_queueTable->setItem(row, COL_PHASH, new QTableWidgetItem(ppCount(video.movedByPHash)));
@@ -1280,15 +1313,15 @@ void MainWindow::updateMLModelInfo()
     QString modelName;
 
     if (modelPath.startsWith(":/")) {
-        modelName = "Built-in - MobileNetV4 (slide_classifier_mobilenetv4_v1.onnx)";
+        modelName = UILanguage::text("Built-in - MobileNetV4 (slide_classifier_mobilenetv4_v1.onnx)");
     } else {
         QFileInfo fileInfo(modelPath);
-        modelName = "Custom - " + fileInfo.fileName();
+        modelName = UILanguage::text("Custom - ") + fileInfo.fileName();
     }
 
-    m_mlModelInfoLabel->setText(QString("Currently using: %1").arg(modelName));
+    m_mlModelInfoLabel->setText(UILanguage::text("Currently using: %1").arg(modelName));
 #else
-    m_mlModelInfoLabel->setText("ONNX Runtime not available - ML classification disabled");
+    m_mlModelInfoLabel->setText(UILanguage::text("ONNX Runtime not available - ML classification disabled"));
 #endif
 }
 
@@ -1299,16 +1332,16 @@ void MainWindow::connectPostProcessingLog(ProcessingPipeline& pipeline)
             [this](const QString& filePath, const QString& reason) {
         if (reason.startsWith("ML:")) {
             QFileInfo fileInfo(filePath);
-            m_statusText->append(QString("  ML removed: %1 - %2").arg(fileInfo.fileName()).arg(reason));
+            logMessage(QString("  ML removed: %1 - %2").arg(fileInfo.fileName()).arg(reason));
         }
     });
     connect(&pipeline, &ProcessingPipeline::mlClassificationStarted, this,
             [this](const QString& executionProvider) {
-        m_statusText->append(QString("ML Classification: Enabled (Using %1)").arg(executionProvider));
+        logMessage(QString("ML Classification: Enabled (Using %1)").arg(executionProvider));
     });
     connect(&pipeline, &ProcessingPipeline::mlClassificationFailed, this,
             [this](const QString& errorMessage) {
-        m_statusText->append(QString("ML Classification: Failed - %1").arg(errorMessage));
+        logMessage(QString("ML Classification: Failed - %1").arg(errorMessage));
     });
 }
 
@@ -1323,7 +1356,7 @@ void MainWindow::performPostProcessing(int videoIndex)
         return;
     }
 
-    m_statusText->append(QString("Starting post-processing for: %1").arg(video->fileName));
+    logMessage(QString("Starting post-processing for: %1").arg(video->fileName));
 
     // Load exclusion list
     QList<ExclusionEntry> exclusionList = m_configManager->loadExclusionList();
@@ -1350,7 +1383,7 @@ void MainWindow::performPostProcessing(int videoIndex)
     video->movedByPHash = result.removedByPHash;
     video->movedByML = result.removedByML;
 
-    m_statusText->append(QString("Post-processing complete: %1 images moved to trash (%2 by pHash, %3 by ML)")
+    logMessage(QString("Post-processing complete: %1 images moved to trash (%2 by pHash, %3 by ML)")
         .arg(result.totalRemoved)
         .arg(result.removedByPHash)
         .arg(result.removedByML));
@@ -1373,14 +1406,14 @@ void MainWindow::onEnablePostProcessingToggled()
 void MainWindow::onManualPostProcessingClicked()
 {
     QString dir = QFileDialog::getExistingDirectory(this,
-        "Select Folder with Images",
+        UILanguage::text("Select Folder with Images"),
         m_outputDirEdit->text());
 
     if (dir.isEmpty()) {
         return;
     }
 
-    m_statusText->append(QString("Starting manual post-processing for: %1").arg(dir));
+    logMessage(QString("Starting manual post-processing for: %1").arg(dir));
 
     // Load exclusion list
     QList<ExclusionEntry> exclusionList = m_configManager->loadExclusionList();
@@ -1400,7 +1433,7 @@ void MainWindow::onManualPostProcessingClicked()
 
     PostProcessingResult result = pipeline.runPostProcessing(request, m_config);
 
-    m_statusText->append(QString("Manual post-processing complete: %1 images moved to trash (%2 by pHash, %3 by ML)")
+    logMessage(QString("Manual post-processing complete: %1 images moved to trash (%2 by pHash, %3 by ML)")
         .arg(result.totalRemoved)
         .arg(result.removedByPHash)
         .arg(result.removedByML));
@@ -1412,19 +1445,19 @@ void MainWindow::onReviewSlidesClicked()
                               m_config.jpegQuality, m_config.autoCrop, this);
 
     connect(&dialog, &ReviewSlidesDialog::statusMessage, this, [this](const QString& message) {
-        m_statusText->append(message);
+        logMessage(message);
     });
 
     connect(&dialog, &ReviewSlidesDialog::filesRestored, this, [this](int count) {
-        m_statusText->append(QString("Restored %1 file(s) from trash").arg(count));
+        logMessage(QString("Restored %1 file(s) from trash").arg(count));
     });
 
     connect(&dialog, &ReviewSlidesDialog::filesDeleted, this, [this](int count) {
-        m_statusText->append(QString("Deleted %1 file(s)").arg(count));
+        logMessage(QString("Deleted %1 file(s)").arg(count));
     });
 
     connect(&dialog, &ReviewSlidesDialog::trashEmptied, this, [this]() {
-        m_statusText->append("Trash emptied");
+        logMessage("Trash emptied");
     });
 
     dialog.exec();
@@ -1435,7 +1468,7 @@ void MainWindow::onPdfMakerClicked()
     PdfMakerDialog dialog(m_config.outputDirectory, this);
 
     connect(&dialog, &PdfMakerDialog::statusMessage, this, [this](const QString& message) {
-        m_statusText->append(message);
+        logMessage(message);
     });
 
     dialog.exec();

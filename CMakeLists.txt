@@ -21,7 +21,7 @@
 #   PKG_CONFIG_PATH   - Paths to .pc files for pkg-config
 
 cmake_minimum_required(VERSION 3.16)
-project(AutoSlidesExtractor VERSION 2.2.3 LANGUAGES CXX)
+project(AutoSlidesExtractor VERSION 2.3.0 LANGUAGES CXX)
 
 # Enable resource compiler on Windows
 if(WIN32)
@@ -62,7 +62,7 @@ elseif(WIN32)
     # Windows-specific configuration
     if(MSVC)
         # Enable modern C++ features and optimizations for MSVC
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /std:c++17 /O2")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /std:c++17 /O2 /utf-8")
         # Suppress some common MSVC warnings
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /wd4996 /wd4267 /wd4244")
         # Prevent min/max macro conflicts with std::min/std::max
@@ -478,6 +478,7 @@ set(SOURCES
     src/scenario.cpp
     src/scenariodialog.cpp
     src/mainwindow.cpp
+    src/uilanguage.cpp
     src/settingsdialog.cpp
     src/rangeslider.cpp
     src/styledslider.cpp
@@ -520,6 +521,7 @@ endif()
 # Header files
 set(HEADERS
     src/mainwindow.h
+    src/uilanguage.h
     src/settingsdialog.h
     src/rangeslider.h
     src/styledslider.h
@@ -735,7 +737,7 @@ if(AUTOSLIDES_REGION_TESTS)
     target_include_directories(AutoSlides_trashmanager PRIVATE src)
     target_link_libraries(AutoSlides_trashmanager PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME trashmanager COMMAND AutoSlides_trashmanager)
-    foreach(test motionplan smartcopyplan decodecoverage autocontent)
+    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks streamactivity)
         add_executable(AutoSlides_${test} tests/${test}_test.cpp)
         target_include_directories(AutoSlides_${test} PRIVATE src)
         target_compile_features(AutoSlides_${test} PRIVATE cxx_std_17)
