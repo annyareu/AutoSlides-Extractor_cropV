@@ -183,7 +183,7 @@ if(AUTOSLIDES_ELECTRON_HELPER)
 endif()
 
 # Find required packages
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Gui)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Gui Multimedia)
 
 # Find PkgConfig (optional on Windows, required on Unix)
 if(WIN32)
@@ -593,6 +593,7 @@ target_link_libraries(AutoSlidesDesktopObjects PUBLIC
     Qt6::Core
     Qt6::Widgets
     Qt6::Gui
+    Qt6::Multimedia
     ${OpenCV_LIBS}
 )
 

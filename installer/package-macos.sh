@@ -249,7 +249,7 @@ fi
 # 4. Prune plugins and unreachable Qt frameworks
 # ---------------------------------------------------------------------------
 info "4. Prune unused Qt plugins and frameworks"
-KEEP_PLUGIN_DIRS=(platforms imageformats iconengines styles)
+KEEP_PLUGIN_DIRS=(platforms imageformats iconengines styles multimedia audio)
 for d in "$PLUGINS_DIR"/*(/N); do
   if (( ! ${KEEP_PLUGIN_DIRS[(Ie)${d:t}]} )); then
     log "- plugin dir ${d:t}"

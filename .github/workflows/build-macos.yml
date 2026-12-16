@@ -105,7 +105,7 @@ jobs:
           cmake --version | head -1
           xcrun clang --version | head -1
 
-      - name: Install Qt (qtbase + qtsvg only)
+      - name: Install Qt (base + multimedia + SVG)
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -113,9 +113,10 @@ jobs:
           target: "desktop"
           arch: "clang_64"
           # Core/Gui/Widgets + macdeployqt live in qtbase; qtsvg covers the icon engine.
-          archives: "qtbase qtsvg"
+          modules: "qtmultimedia"
+          archives: "qtbase qtsvg qtmultimedia"
           cache: true
-          cache-key-prefix: "qt-${{ env.QT_VERSION }}-mac-clang64-base-svg"
+          cache-key-prefix: "qt-${{ env.QT_VERSION }}-mac-clang64-base-svg-multimedia"
 
       - name: Restore vcpkg binary packages
         id: restore-vcpkg-bin

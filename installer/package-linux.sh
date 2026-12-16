@@ -123,7 +123,7 @@ missing="$(env -u LD_LIBRARY_PATH ldd "$APPDIR/usr/bin/$APP" | grep "not found" 
 [ -z "$missing" ] || die "unresolved libraries in AppDir:\n$missing"
 
 for pattern in \
-    'libQt6Core.so*' 'libQt6Gui.so*' 'libQt6Widgets.so*' \
+    'libQt6Core.so*' 'libQt6Gui.so*' 'libQt6Widgets.so*' 'libQt6Multimedia.so*' \
     'libopencv_core*.so*' 'libopencv_imgproc*.so*' 'libopencv_imgcodecs*.so*' \
     'libavcodec.so*' 'libavformat.so*' 'libavutil.so*' 'libswscale.so*' 'libswresample.so*' \
     'libonnxruntime.so*'; do

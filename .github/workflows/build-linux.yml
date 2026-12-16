@@ -113,9 +113,10 @@ jobs:
           target: "desktop"
           arch: "linux_gcc_64"
           # icu is a separate archive on Linux and Qt Core needs it.
-          archives: "qtbase qtsvg icu"
+          modules: "qtmultimedia"
+          archives: "qtbase qtsvg qtmultimedia icu"
           cache: true
-          cache-key-prefix: "qt-${{ env.QT_VERSION }}-linux-gcc64-base-svg-icu"
+          cache-key-prefix: "qt-${{ env.QT_VERSION }}-linux-gcc64-base-svg-multimedia-icu"
 
       - name: Restore vcpkg binary packages
         id: restore-vcpkg-bin

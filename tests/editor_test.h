@@ -10,6 +10,8 @@
 #include <QShortcut>
 #include <QSlider>
 #include <QWheelEvent>
+#include <QMediaPlayer>
+#include <QEventLoop>
 
 static bool checkVideoEditor(const QString& captureDir)
 {
@@ -83,6 +85,14 @@ static bool checkVideoEditor(const QString& captureDir)
         CHECK(zoom->value()==1);
         zoom->setValue(zoom->maximum());zoom->setValue(0);
         CHECK(apply->isEnabled() && motionMode->currentIndex()==0);
+        // Space must always play/pause, even with a navigation button focused.
+        auto* media=dialog->findChild<QMediaPlayer*>();CHECK(media);
+        click(.1);
+        key(Qt::Key_Space);
+        QEventLoop wait;QTimer::singleShot(900,&wait,&QEventLoop::quit);wait.exec();
+        CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500);
+        key(Qt::Key_Space);
+        CHECK(media->playbackState()!=QMediaPlayer::PlayingState);
         CHECK(dialog->grab().save(QDir(captureDir).filePath("editor.png")));
         details->click();motionMode->setCurrentIndex(1);
         drag(motion,.15,.25);

@@ -114,7 +114,7 @@ jobs:
           Write-Host "MSVC FileVersion=$ver path=$($cl.Source)"
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Install Qt (qtbase + qtsvg only)
+      - name: Install Qt (base + multimedia + SVG)
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.8.3"
@@ -123,9 +123,10 @@ jobs:
           arch: "win64_msvc2022_64"
           # Core/Gui/Widgets live in qtbase; qtsvg covers optional icon engine.
           # Omitting the full module set keeps the Qt cache small.
-          archives: "qtbase qtsvg"
+          modules: "qtmultimedia"
+          archives: "qtbase qtsvg qtmultimedia"
           cache: true
-          cache-key-prefix: "qt-6.8.3-win64-msvc2022-base-svg"
+          cache-key-prefix: "qt-6.8.3-win64-msvc2022-base-svg-multimedia"
 
       # ------------------------------------------------------------------
       # Cache strategy: restore early, SAVE IMMEDIATELY after each success.
@@ -401,7 +402,7 @@ jobs:
           # Keep only essential Qt plugin groups (mirrors package-macos.sh)
           $pluginsRoot = Join-Path $pkg "plugins"
           if (Test-Path $pluginsRoot) {
-            $keep = @("platforms", "imageformats", "iconengines", "styles")
+            $keep = @("platforms", "imageformats", "iconengines", "styles", "multimedia", "audio")
             Get-ChildItem $pluginsRoot -Directory | ForEach-Object {
               if ($keep -notcontains $_.Name) {
                 Write-Host "  remove plugin dir: $($_.Name)"
@@ -679,7 +680,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = (Resolve-Path 'build/package').Path
           $allowedRoot = @('AutoSlidesExtractor.exe','vc_redist.x64.exe','README.txt','scenarios.md','portable.mode')
-          $pluginDirs = @('generic','iconengines','imageformats','networkinformation','platforms','styles','tls')
+          $pluginDirs = @('generic','iconengines','imageformats','networkinformation','platforms','styles','tls','multimedia','audio')
           $allowedLicenses = @('licenses/GPL-3.0.txt','licenses/LICENSE-MIT.txt','licenses/NOTICE.txt')
           foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Force) {
             $rel = [IO.Path]::GetRelativePath($root, $f.FullName).Replace('\','/')

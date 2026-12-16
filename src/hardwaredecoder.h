@@ -107,6 +107,7 @@ public:
     /** Decode one full-resolution frame at or just after a media time. */
     bool previewFrame(double seconds, cv::Mat& result);
     bool motionVideoSpan(qint64& durationUs) const;
+    std::vector<qint64> indexedKeyframeTimes() const;
     bool scanMotionFrames(const std::function<bool(const cv::Mat&,qint64)>& callback,
                           int maxWidth = 640);
 

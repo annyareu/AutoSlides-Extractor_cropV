@@ -15,6 +15,11 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QMediaPlayer>
+#include <QAudioOutput>
+#include <QVideoSink>
+#include <QVideoFrame>
+#include <QUrl>
 #include <QKeyEvent>
 #include <QCheckBox>
 #include <QComboBox>
@@ -73,8 +78,8 @@ QString rangeLabel(Range range)
 // as in the reference editor; leave nested dialogs and text fields untouched.
 class MarkerNavigation final : public QObject {
 public:
-    MarkerNavigation(QDialog* dialog,std::function<void()> previous,std::function<void()> next)
-        : QObject(dialog),dialog_(dialog),prev_(std::move(previous)),next_(std::move(next)) {
+    MarkerNavigation(QDialog* dialog,std::function<void()> previous,std::function<void()> next,std::function<void()> play)
+        : QObject(dialog),dialog_(dialog),prev_(std::move(previous)),next_(std::move(next)),play_(std::move(play)) {
         qApp->installEventFilter(this);
     }
     ~MarkerNavigation() override { qApp->removeEventFilter(this); }
@@ -84,13 +89,14 @@ protected:
         auto* widget=qobject_cast<QWidget*>(object);
         if(!widget || widget->window()!=dialog_)return false;
         auto* key=static_cast<QKeyEvent*>(event);
+        if(key->key()==Qt::Key_Space && key->modifiers()==Qt::NoModifier){if(!key->isAutoRepeat())play_();return true;}
         if(key->key()==Qt::Key_Backtab || (key->key()==Qt::Key_Tab && key->modifiers()==Qt::ShiftModifier)){prev_();return true;}
         if(key->key()==Qt::Key_Tab && key->modifiers()==Qt::NoModifier){next_();return true;}
         return false;
     }
 private:
     QDialog* dialog_;
-    std::function<void()> prev_,next_;
+    std::function<void()> prev_,next_,play_;
 };
 
 class Timeline final : public QWidget {
@@ -447,7 +453,7 @@ public:
     {
         setMinimumSize(320, 180);
         setFocusPolicy(Qt::StrongFocus);
-        setToolTip(UILanguage::text("Silent preview. Space plays or pauses. Left and Right move one second."));
+        setToolTip(UILanguage::text("Space plays or pauses the video with sound. Use the arrows to navigate."));
     }
 
     void present(const QImage& image, const std::vector<MotionMap::Freeze>& visible)
@@ -753,6 +759,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     }
     const Time duration = durationUs;
     const auto info = probe.getVideoInfo();
+    const auto keyframes=probe.indexedKeyframeTimes();
     const QSize frameSize(info.width, info.height);
     probe.close();
 
@@ -785,16 +792,17 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     playbackRow->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(controlPanel);
     auto* play = button(playbackRow, UILanguage::text("Play"));
-    auto* back = button(playbackRow, UILanguage::text("← 1 s"));
-    auto* forward = button(playbackRow, UILanguage::text("1 s →"));
-    back->setToolTip(UILanguage::text("Move one second backward (Left)"));
-    forward->setToolTip(UILanguage::text("Move one second forward (Right)"));
+    auto* back = button(playbackRow, QStringLiteral("◀"));
+    auto* forward = button(playbackRow, QStringLiteral("▶"));
+    back->setToolTip(UILanguage::text("Previous keyframe (Left)"));
+    forward->setToolTip(UILanguage::text("Next keyframe (Right)"));
     auto* previous = button(playbackRow, UILanguage::text("Previous mark"));
     auto* next = button(playbackRow, UILanguage::text("Next mark"));
     previous->setToolTip(UILanguage::text("Previous marker (Shift+Tab)"));
     next->setToolTip(UILanguage::text("Next marker (Tab)"));
     playbackRow->addStretch();
     auto* timeLabel = new QLabel(&dialog);
+    timeLabel->setObjectName("sourcePlayhead");
     timeLabel->setToolTip(UILanguage::text("Playhead on the source timeline"));
     playbackRow->addWidget(timeLabel);
     auto* movingInstructions = new QLabel(UILanguage::text("M sets a marker. Double-click a fragment to cut or restore it."), &dialog);
@@ -919,10 +927,18 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     apply->setToolTip(UILanguage::text("Save the final video ranges, motion mode and frozen areas for this source."));
 
     Time position = 0;
-    QTimer playback;
-    playback.setInterval(200);
+    QMediaPlayer player(&dialog);
+    QAudioOutput audio(&dialog);
+    QVideoSink sink(&dialog);
+    player.setAudioOutput(&audio);
+    player.setVideoSink(&sink);
+    player.setSource(QUrl::fromLocalFile(source));
+    bool playing=false;
+    std::optional<Time> pendingPlay;
     auto stopPlayback = [&] {
-        playback.stop();
+        playing=false;
+        pendingPlay.reset();
+        player.pause();
         play->setText(UILanguage::text("Play"));
     };
     struct Drawing {
@@ -931,7 +947,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     };
     std::optional<Drawing> drawing;
     Preview preview(source, frameSize, [&](QImage image, const std::vector<MotionMap::Freeze>& visible) {
-        video->present(image, visible);
+        if(!playing)video->present(image, visible);
     });
 
     Time span = duration, firstVisible = 0;
@@ -969,12 +985,15 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         stopPlayback();
         showWindow(std::llround(double(value) * double(duration - span) / 10000000.0));
     });
-    auto seek = [&](Time time) {
+    auto updatePosition = [&](Time time) {
         position = std::clamp<Time>(time, 0, duration);
         if (position < firstVisible || position > firstVisible + span) showWindow(position - span / 2);
         timeLabel->setText(stamp(position) + " / " + stamp(duration));
         cutTrack->position(position);
         motionTrack->position(position);
+    };
+    auto seek = [&](Time time) {
+        updatePosition(time);
         std::vector<MotionMap::Freeze> visible;
         if (review.freezeEnabled && !drawing) {
             for (const auto& freeze : review.freezes)
@@ -1103,24 +1122,91 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         refresh();
     });
 
-    QObject::connect(&playback, &QTimer::timeout, &dialog, [&] {
-        if (preview.busy()) return;
-        seek(std::min(position + 200000, duration));
-        if (position == duration) stopPlayback();
+    // Normal playback is driven by the media clock and decoded video frames,
+    // not repeated random seeks at five frames per second. Exact paused seeks
+    // and freeze-anchor images still use the existing independent decoder.
+    std::map<Time,QImage> playbackAnchors;
+    auto prepareAnchors=[&] {
+        if(!review.freezeEnabled)return;
+        HardwareDecoder decoder;bool opened=false;
+        for(const auto& freeze:review.freezes) {
+            if(playbackAnchors.count(freeze.range.start))continue;
+            if(!opened){opened=decoder.openVideo(source.toUtf8().toStdString(),false,false);if(!opened)return;}
+            cv::Mat frame;
+            if(decoder.previewFrame(double(freeze.range.start)/second,frame))
+                playbackAnchors.emplace(freeze.range.start,
+                    QImage(frame.data,frame.cols,frame.rows,int(frame.step),QImage::Format_BGR888)
+                        .scaled(1000,600,Qt::KeepAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32));
+        }
+    };
+    QObject::connect(&player,&QMediaPlayer::positionChanged,&dialog,[&](qint64 ms){
+        if(playing)updatePosition(ms*1000);
+    });
+    QObject::connect(&sink,&QVideoSink::videoFrameChanged,&dialog,[&](const QVideoFrame& frame){
+        if(!playing || !frame.isValid())return;
+        auto image=frame.toImage().scaled(1000,600,Qt::KeepAspectRatio,Qt::FastTransformation).convertToFormat(QImage::Format_RGB32);
+        if(image.isNull())return;
+        std::vector<MotionMap::Freeze> visible;
+        if(review.freezeEnabled) {
+            QPainter paint(&image);
+            for(const auto& freeze:review.freezes) {
+                if(position<freeze.range.start || position>=freeze.range.end)continue;
+                auto anchor=playbackAnchors.find(freeze.range.start);
+                if(anchor==playbackAnchors.end())continue;
+                const double sx=double(image.width())/frameSize.width(),sy=double(image.height())/frameSize.height();
+                const auto r=freeze.rect;
+                const QRectF target(r.x()*sx,r.y()*sy,r.width()*sx,r.height()*sy);
+                const double ax=double(anchor->second.width())/frameSize.width(),ay=double(anchor->second.height())/frameSize.height();
+                paint.drawImage(target,anchor->second,QRectF(r.x()*ax,r.y()*ay,r.width()*ax,r.height()*ay));
+                visible.push_back(freeze);
+            }
+        }
+        video->present(image,visible);
+    });
+    QObject::connect(&player,&QMediaPlayer::mediaStatusChanged,&dialog,[&](QMediaPlayer::MediaStatus state){
+        if(state==QMediaPlayer::EndOfMedia && playing){stopPlayback();seek(duration);}
+        else if((state==QMediaPlayer::LoadedMedia || state==QMediaPlayer::BufferedMedia) && pendingPlay && playing) {
+            const Time here=*pendingPlay;pendingPlay.reset();player.setPosition(here/1000);player.play();
+        }
+    });
+    QObject::connect(&player,&QMediaPlayer::errorOccurred,&dialog,[&](QMediaPlayer::Error,const QString& error){
+        stopPlayback();status->setText(UILanguage::text("Playback error: %1").arg(error));
     });
     auto togglePlayback = [&] {
         if (drawing) return;
-        if (playback.isActive()) { stopPlayback(); return; }
+        if (playing) { stopPlayback();seek(position);return; }
         if (position == duration) seek(0);
-        playback.start();
+        if(player.mediaStatus()==QMediaPlayer::InvalidMedia) {
+            status->setText(UILanguage::text("Playback error: %1").arg(player.errorString()));return;
+        }
+        prepareAnchors();
+        playing=true;
+        if(player.mediaStatus()==QMediaPlayer::LoadingMedia || player.mediaStatus()==QMediaPlayer::NoMedia) {
+            pendingPlay=position;
+        } else {
+            player.setPosition(position/1000);
+            player.play();
+        }
         play->setText(UILanguage::text("Pause"));
     };
     auto step = [&](Time distance) {
         if (!drawing) {stopPlayback();seek(std::clamp(position + distance, Time(0), Time(duration)));}
     };
     QObject::connect(play, &QPushButton::clicked, &dialog, togglePlayback);
-    QObject::connect(back, &QPushButton::clicked, &dialog, [&] { step(-second); });
-    QObject::connect(forward, &QPushButton::clicked, &dialog, [&] { step(second); });
+    const Time frameStep=info.frameRate>0 ? std::max<Time>(1,std::llround(second/info.frameRate)) : 33333;
+    auto jumpFrame=[&](bool next) {
+        if(drawing)return;
+        if(keyframes.size()<2){step(next?frameStep:-frameStep);return;}
+        if(next) {
+            const auto i=std::upper_bound(keyframes.begin(),keyframes.end(),position);
+            if(i!=keyframes.end())step(*i-position);else step(duration-position);
+        } else {
+            const auto i=std::lower_bound(keyframes.begin(),keyframes.end(),position);
+            if(i!=keyframes.begin())step(*std::prev(i)-position);else step(-position);
+        }
+    };
+    QObject::connect(back, &QPushButton::clicked, &dialog, [&] { jumpFrame(false); });
+    QObject::connect(forward, &QPushButton::clicked, &dialog, [&] { jumpFrame(true); });
     auto prevMark=[&]{if(!drawing){stopPlayback();cutTrack->jump(false);}};
     auto nextMark=[&]{if(!drawing){stopPlayback();cutTrack->jump(true);}};
     QObject::connect(previous, &QPushButton::clicked, &dialog, prevMark);
@@ -1150,20 +1236,18 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     });
     auto showKeys=[&]{
         stopPlayback();
-        QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),UILanguage::text("M: add marker\nDelete: remove selected marker\nD / S: cut / keep selected fragment\nTab / Shift+Tab: next / previous marker\nSpace: play / pause\nLeft / Right: move 1 second\nCtrl+Left / Ctrl+Right: move one nominal frame\nCtrl+Z / Ctrl+Y: undo / redo\nHome / End: start / end\nCtrl+S: save and apply"));
+        QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),UILanguage::text("M: add marker\nDelete: remove selected marker\nD / S: cut / keep selected fragment\nTab / Shift+Tab: next / previous marker\nSpace: play / pause\nLeft / Right: previous / next keyframe (if indexed)\nCtrl+Left / Ctrl+Right: move one nominal frame\nCtrl+Z / Ctrl+Y: undo / redo\nHome / End: start / end\nCtrl+S: save and apply"));
     };
     QObject::connect(markerHelp,&QPushButton::clicked,&dialog,showKeys);
-    auto shortcut = [&](int key, const std::function<void()>& action) {
-        auto* result = new QShortcut(QKeySequence(key), &dialog);
+    auto shortcut = [&](const QKeySequence& key, const std::function<void()>& action) {
+        auto* result = new QShortcut(key, &dialog);
         result->setContext(Qt::WindowShortcut);
         QObject::connect(result, &QShortcut::activated, &dialog, action);
     };
-    const Time frameStep=info.frameRate>0 ? std::max<Time>(1,std::llround(second/info.frameRate)) : 33333;
-    shortcut(Qt::Key_Left, [&] { stopPlayback();step(-second); });
-    shortcut(Qt::Key_Right, [&] { stopPlayback();step(second); });
+    shortcut(Qt::Key_Left, [&] { jumpFrame(false); });
+    shortcut(Qt::Key_Right, [&] { jumpFrame(true); });
     shortcut(Qt::CTRL | Qt::Key_Left, [&] { stopPlayback();step(-frameStep); });
     shortcut(Qt::CTRL | Qt::Key_Right, [&] { stopPlayback();step(frameStep); });
-    shortcut(Qt::Key_Space, togglePlayback);
     shortcut(Qt::Key_M, markHere);
     shortcut(0x042c, markHere); // Russian keyboard: physical M (Ь)
     shortcut(Qt::Key_Delete, eraseHere);
@@ -1171,7 +1255,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     shortcut(0x0412,[&]{setKept(false);}); // physical D (В)
     shortcut(Qt::Key_S,[&]{setKept(true);});
     shortcut(0x042b,[&]{setKept(true);}); // physical S (Ы)
-    MarkerNavigation markerNavigation(&dialog,prevMark,nextMark);
+    MarkerNavigation markerNavigation(&dialog,prevMark,nextMark,togglePlayback);
     shortcut(Qt::Key_Home,[&]{if(!drawing){stopPlayback();seek(0);}});
     shortcut(Qt::Key_End,[&]{if(!drawing){stopPlayback();seek(duration);}});
     shortcut(Qt::CTRL | Qt::Key_Z,[&]{if(!drawing)restore(undo,redo);});
@@ -1443,5 +1527,8 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     video->setFocus();
     const bool accepted = dialog.exec() == QDialog::Accepted;
     stopPlayback();
+    player.stop();
+    player.setAudioOutput(nullptr);
+    player.setVideoSink(nullptr);
     return accepted;
 }

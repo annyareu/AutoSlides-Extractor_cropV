@@ -16,7 +16,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ffmpeg python3 g++ cmake ninja-build pkg-config qt6-base-dev libopencv-dev \
+            ffmpeg python3 g++ cmake ninja-build pkg-config qt6-base-dev qt6-multimedia-dev qt6-multimedia-plugins libopencv-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev fonts-dejavu-core
       - name: Build native capture and GUI tests
         run: |

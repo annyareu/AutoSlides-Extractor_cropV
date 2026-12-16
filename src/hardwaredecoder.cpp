@@ -180,6 +180,23 @@ bool HardwareDecoder::openVideo(const std::string& videoPath, bool analyzeProper
     return true;
 }
 
+std::vector<qint64> HardwareDecoder::indexedKeyframeTimes() const
+{
+    std::vector<qint64> times;
+    if(!m_formatContext || m_videoStreamIndex<0)return times;
+    auto* stream=m_formatContext->streams[m_videoStreamIndex];
+    const auto origin=stream->start_time;
+    if(origin==AV_NOPTS_VALUE)return times;
+    const auto count=avformat_index_get_entries_count(stream);
+    for(int i=0;i<count;++i) {
+        const auto* entry=avformat_index_get_entry(stream,i);
+        if(!entry || !(entry->flags&AVINDEX_KEYFRAME) || entry->timestamp<origin)continue;
+        times.push_back(av_rescale_q(entry->timestamp-origin,stream->time_base,AVRational{1,1000000}));
+    }
+    std::sort(times.begin(),times.end());times.erase(std::unique(times.begin(),times.end()),times.end());
+    return times;
+}
+
 bool HardwareDecoder::previewFrame(double seconds, cv::Mat& result)
 {
     result.release();
