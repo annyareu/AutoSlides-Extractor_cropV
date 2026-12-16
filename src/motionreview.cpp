@@ -29,6 +29,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QPolygon>
 #include <QProgressDialog>
@@ -108,6 +109,7 @@ public:
     std::function<void()> selectionChanged;
     std::function<void()> beforeEdit;
     std::function<void(bool)> setKept;
+    std::function<void(Time,double,int)> zoomAt;
     std::vector<Time>* points = nullptr; // final video only
     std::optional<Range> chosen;
     std::optional<Time> picked;
@@ -378,6 +380,15 @@ protected:
         update();
     }
 
+    void wheelEvent(QWheelEvent* event) override {
+        const int delta=event->angleDelta().y();
+        if(!zoomAt || !delta){QWidget::wheelEvent(event);return;}
+        const auto px=qRound(event->position().x());
+        const double fraction=std::clamp(double(px-6)/std::max(1,width()-12),0.0,1.0);
+        const int steps=std::max(1,std::abs(delta)/120)*(delta>0?1:-1);
+        zoomAt(time(px),fraction,steps);
+        event->accept();
+    }
     void mouseDoubleClickEvent(QMouseEvent* event) override {
         if(!points || event->button()!=Qt::LeftButton || !setKept)return;
         choose(time(qRound(event->position().x())));
@@ -797,11 +808,12 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* zoomOut=button(zoomRow,QStringLiteral("−"));
     auto* zoom = new QSlider(Qt::Horizontal,&dialog);
     zoom->setAccessibleName(UILanguage::text("Zoom"));
-    zoom->setToolTip(UILanguage::text("Zoom the timeline around the current position; + and − also work."));
+    zoom->setToolTip(UILanguage::text("Zoom the timeline around the current position. Use the mouse wheel over the timeline to zoom around the pointer."));
     zoom->setMaximumWidth(140);
     std::vector<Time> spans{duration};
-    for(Time size:{300*second,60*second,10*second,second,Time(100000),Time(10000),Time(1000)})
-        if(size<duration)spans.push_back(size);
+    // Gradual doubling, not four coarse presets. A millisecond-wide window
+    // is useful for placing boundaries; actual video frames still have their own timestamps.
+    while(spans.back()>1000) spans.push_back(std::max<Time>(1000,spans.back()/2));
     zoom->setRange(0,int(spans.size())-1);
     zoomRow->addWidget(zoom);
     auto* zoomIn=button(zoomRow,QStringLiteral("+"));
@@ -945,6 +957,14 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         span = std::min(duration, spans[index]);
         showWindow(position - span / 2);
     });
+    auto wheelZoom=[&](Time anchor,double fraction,int steps){
+        const int index=std::clamp(zoom->value()+steps,0,zoom->maximum());
+        if(index==zoom->value())return;
+        const QSignalBlocker block(zoom);
+        zoom->setValue(index);span=spans[index];
+        showWindow(anchor-std::llround(span*fraction));
+    };
+    cutTrack->zoomAt=wheelZoom;motionTrack->zoomAt=wheelZoom;
     QObject::connect(pan, &QScrollBar::valueChanged, &dialog, [&](int value) {
         stopPlayback();
         showWindow(std::llround(double(value) * double(duration - span) / 10000000.0));

@@ -9,6 +9,7 @@
 #include <QKeyEvent>
 #include <QShortcut>
 #include <QSlider>
+#include <QWheelEvent>
 
 static bool checkVideoEditor(const QString& captureDir)
 {
@@ -75,6 +76,11 @@ static bool checkVideoEditor(const QString& captureDir)
         click(.6);add->click();click(.9);add->click();action->click();
         CHECK(action->text()=="Keep fragment (S)");
         auto* zoom=dialog->findChild<QSlider*>();CHECK(zoom && zoom->maximum()>=4);
+        zoom->setValue(0);
+        const QPointF wheelAt(cut->width()/2.,17);
+        QWheelEvent wheel(wheelAt,cut->mapToGlobal(wheelAt),QPoint(),QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(cut,&wheel);
+        CHECK(zoom->value()==1);
         zoom->setValue(zoom->maximum());zoom->setValue(0);
         CHECK(apply->isEnabled() && motionMode->currentIndex()==0);
         CHECK(dialog->grab().save(QDir(captureDir).filePath("editor.png")));

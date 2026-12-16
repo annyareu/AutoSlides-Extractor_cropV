@@ -1178,6 +1178,7 @@
   "You can download the latest model from: <a href=\"https://github.com/bit-admin/slide-classifier/releases\">GitHub Release</a>": "Скачать новую модель на <a href=\"https://github.com/bit-admin/slide-classifier/releases\">GitHub</a>",
   "You can download the latest model from: <a href=\"https://github.com/bit-admin/slide-crop/releases\">GitHub Release</a>": "<a href=\"https://github.com/bit-admin/slide-crop/releases\">Скачать последнюю версию модели с GitHub</a>",
   "Zoom": "Масштаб",
+  "Zoom the timeline around the current position. Use the mouse wheel over the timeline to zoom around the pointer.": "Масштаб вокруг текущей позиции. Колесо мыши над полосой увеличивает или уменьшает шкалу вокруг курсора.",
   "Zoom the timeline around the current position; + and − also work.": "Увеличение шкалы вокруг текущей позиции. Клавиши + и − тоже работают.",
   "[KEEP] This image would be KEPT": "Картинка останется среди слайдов",
   "[REMOVE] This image would be MOVED TO TRASH": "Картинка попадёт в корзину",
