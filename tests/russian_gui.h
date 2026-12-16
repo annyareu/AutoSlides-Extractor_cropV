@@ -192,9 +192,9 @@ static bool check(QApplication& app, const QDir& dir)
     }, 250));
     CHECK(queue->getVideo(0)->captureMode == CaptureMode::Reviewed);
     const auto saved = MotionMap::loadReview(MotionMap::sidecar(source), MotionMap::identity(source, 4000000));
-    CHECK(saved.automatic && saved.cutMode == MotionMap::CutMode::KeepOnly && saved.output.size() == 2);
-    CHECK(saved.output[0].start == 0 && saved.output[0].end == 1000000);
-    CHECK(saved.output[1].start == 2000000 && saved.output[1].end == 3000000);
+    CHECK(saved.automatic && saved.cutMode == MotionMap::CutMode::Exclude && saved.output.size() == 2);
+    const auto kept=MotionMap::keptRanges(saved,4000000);
+    CHECK((kept==std::vector<MotionPlan::Range>{{0,1000000},{2000000,3000000}}));
 
     ReviewSlidesDialog review(root.path(), true, 95, AutoCropConfig{});
     review.resize(1130, 700);

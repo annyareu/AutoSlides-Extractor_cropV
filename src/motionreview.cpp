@@ -6,6 +6,7 @@
 #include "editortransport.h"
 #include "editormotionscan.h"
 #include "editorwidgets.h"
+#include "editorhotkeys.h"
 #include <QScrollBar>
 #include <QSlider>
 #include "motionmap.h"
@@ -44,7 +45,6 @@
 #include <QPolygon>
 #include <QProgressDialog>
 #include <QPushButton>
-#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
@@ -422,15 +422,17 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),UILanguage::text("M: add marker\nDelete: remove selected marker\nD / S: cut / keep selected fragment\nTab / Shift+Tab: next / previous marker\nSpace: play / pause\nLeft / Right: previous / next keyframe (if indexed)\nCtrl+Left / Ctrl+Right: move one nominal frame\nCtrl+Z / Ctrl+Y: undo / redo\nHome / End: start / end\nCtrl+S: save and apply"));
     };
     QObject::connect(markerHelp,&QPushButton::clicked,&dialog,showKeys);
-    auto shortcut = [&](const QKeySequence& key, const std::function<void()>& action) {
-        auto* result = new QShortcut(key, &dialog);
-        result->setContext(Qt::WindowShortcut);
-        QObject::connect(result, &QShortcut::activated, &dialog, action);
+    Hotkeys hotkeys(dialog);
+    auto shortcut = [&](const QKeySequence& key, const std::function<void()>& action, bool repeat=false) {
+        hotkeys.bind(key, action, repeat);
     };
-    shortcut(Qt::Key_Left, [&] { jumpFrame(false); });
-    shortcut(Qt::Key_Right, [&] { jumpFrame(true); });
-    shortcut(Qt::CTRL | Qt::Key_Left, [&] { stopPlayback();step(-frameStep); });
-    shortcut(Qt::CTRL | Qt::Key_Right, [&] { stopPlayback();step(frameStep); });
+    shortcut(Qt::Key_Space, togglePlayback);
+    shortcut(Qt::Key_Tab,nextMark,true);
+    shortcut(Qt::SHIFT | Qt::Key_Tab,prevMark,true);
+    shortcut(Qt::Key_Left, [&] { jumpFrame(false); },true);
+    shortcut(Qt::Key_Right, [&] { jumpFrame(true); },true);
+    shortcut(Qt::CTRL | Qt::Key_Left, [&] { stopPlayback();step(-frameStep); },true);
+    shortcut(Qt::CTRL | Qt::Key_Right, [&] { stopPlayback();step(frameStep); },true);
     shortcut(Qt::Key_M, markHere);
     shortcut(0x042c, markHere); // Russian keyboard: physical M (Ь)
     shortcut(Qt::Key_Delete, eraseHere);
@@ -438,17 +440,18 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     shortcut(0x0412,[&]{setKept(false);}); // physical D (В)
     shortcut(Qt::Key_S,[&]{setKept(true);});
     shortcut(0x042b,[&]{setKept(true);}); // physical S (Ы)
-    MarkerNavigation markerNavigation(&dialog,prevMark,nextMark,togglePlayback);
     shortcut(Qt::Key_Home,[&]{if(!drawing){stopPlayback();seek(0);}});
     shortcut(Qt::Key_End,[&]{if(!drawing){stopPlayback();seek(duration);}});
     shortcut(Qt::CTRL | Qt::Key_Z,[&]{if(!drawing)restore(undo,redo);});
     shortcut(Qt::CTRL | Qt::Key_Y,[&]{if(!drawing)restore(redo,undo);});
-    shortcut(Qt::CTRL | Qt::Key_S,[&]{if(!drawing && apply->isEnabled())apply->click();});
+    auto saveProject=[&]{if(!drawing && apply->isEnabled())apply->click();};
+    shortcut(Qt::CTRL | Qt::Key_S,saveProject);
+    shortcut(Qt::CTRL | 0x042b,saveProject);
     shortcut(Qt::Key_F1,showKeys);
-    shortcut(Qt::SHIFT | Qt::Key_Left,[&]{step(-10*second);});
-    shortcut(Qt::SHIFT | Qt::Key_Right,[&]{step(10*second);});
-    shortcut(Qt::Key_Plus,[&]{if(!drawing)zoom->setValue(zoom->value()+1);});
-    shortcut(Qt::Key_Minus,[&]{if(!drawing)zoom->setValue(zoom->value()-1);});
+    shortcut(Qt::SHIFT | Qt::Key_Left,[&]{step(-10*second);},true);
+    shortcut(Qt::SHIFT | Qt::Key_Right,[&]{step(10*second);},true);
+    shortcut(Qt::Key_Plus,[&]{if(!drawing)zoom->setValue(zoom->value()+1);},true);
+    shortcut(Qt::Key_Minus,[&]{if(!drawing)zoom->setValue(zoom->value()-1);},true);
 
     auto initialRange = [&] {
         const Time start = std::min(position, duration - 1);
