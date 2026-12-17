@@ -138,15 +138,11 @@ static bool check(QApplication& app, const QDir& dir)
     CHECK(table->currentRow() == 0 && queue->getVideo(0)->filePath == source);
     CHECK(button(window, "Start") && button(window, "Start")->isEnabled());
     const QFontMetrics metrics(mode->font());
-#ifdef Q_OS_WIN
-    // The Windows offscreen plugin has no access to the system font database.
-    if (QApplication::platformName() != "offscreen")
-#endif
-    {
-        for (auto character : QStringLiteral("АёЖйя"))
-            CHECK(metrics.inFont(character));
-        CHECK(metrics.horizontalAdvance(mode->currentText()) < mode->width());
-    }
+    // Both desktop and offscreen runs must have readable Russian glyphs.
+    // CMake supplies the Windows system font directory to the latter.
+    for (auto character : QStringLiteral("АёЖйя"))
+        CHECK(metrics.inFont(character));
+    CHECK(metrics.horizontalAdvance(mode->currentText()) < mode->width());
     CHECK(capture(window, dir, "main"));
 
     CHECK(openDialog(window, "Set Analysis Areas...", [&](QDialog& areas) {
@@ -173,6 +169,8 @@ static bool check(QApplication& app, const QDir& dir)
     CHECK(regions.includes.size() == 1 && regions.exclusions.size() == 1);
 
     CHECK(openDialog(window, "Video Editor...", [&](QDialog& editor) {
+        editor.resize(760,560);
+        CHECK(editorControlsContained(editor) && editor.width() <= 900);
         editor.resize(1160, 740);
         CHECK(openDialog(editor, "Import…", [&](QDialog& importer) {
             auto* input = importer.findChild<QPlainTextEdit*>();

@@ -12,6 +12,8 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSlider>
+#include <QSizePolicy>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace Editor {
@@ -68,6 +70,12 @@ struct Widgets {
             row->addWidget(result);
             return result;
         };
+        auto wrappingLabel = [](QLabel* label) {
+            label->setWordWrap(true);
+            // Text such as a timestamp or a translated status should wrap
+            // inside its assigned space, not dictate the dialog's minimum width.
+            label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        };
         controlPanel = new QWidget(&dialog);
         auto* playbackRow = new QHBoxLayout(controlPanel);
         playbackRow->setContentsMargins(0, 0, 0, 0);
@@ -90,14 +98,14 @@ struct Widgets {
         timeLabel->setToolTip(UILanguage::text("Playhead on the source timeline"));
         playbackRow->addWidget(timeLabel);
         auto* movingInstructions = new QLabel(UILanguage::text("Space: play / pause · Wheel: zoom"), &dialog);
-        movingInstructions->setWordWrap(true);
+        wrappingLabel(movingInstructions);
         auto* zoomRow = new QHBoxLayout;
         layout->addLayout(zoomRow);
         zoomRow->addWidget(movingInstructions, 1);
         // The ruler below labels the visible times as well. This label can
         // wrap rather than making the entire dialog wider on a deep zoom.
         visibleTimes = new QLabel(&dialog);
-        visibleTimes->setWordWrap(true);
+        wrappingLabel(visibleTimes);
         visibleTimes->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         zoomRow->addWidget(visibleTimes, 1);
         zoomRow->addWidget(new QLabel(UILanguage::text("Zoom"), &dialog));
@@ -131,7 +139,7 @@ struct Widgets {
         trackLayout->addLayout(cutHeader);
         cutHeader->addWidget(new QLabel(UILanguage::text("<b>Final video</b>"), &dialog));
         cutStatus = new QLabel(&dialog);
-        cutStatus->setWordWrap(true);
+        wrappingLabel(cutStatus);
         cutHeader->addWidget(cutStatus, 1);
         importMarks = button(cutHeader, UILanguage::text("Import…"));
         saveMarks = button(cutHeader, UILanguage::text("Save marks to file…"));
@@ -145,14 +153,18 @@ struct Widgets {
         // Keep the entire selected time range readable, even after wheel zoom.
         // Its width must not stretch the row of editing buttons.
         selectionLabel =new QLabel(&dialog);
-        selectionLabel->setWordWrap(true);
+        wrappingLabel(selectionLabel);
         selectionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         trackLayout->addWidget(cutTrack);
         auto* markerRow = new QHBoxLayout;
         trackLayout->addLayout(markerRow);
-        previous = button(markerRow, UILanguage::text("Previous mark"));
+        previous = button(markerRow, {});
+        previous->setIcon(dialog.style()->standardIcon(QStyle::SP_MediaSkipBackward));
+        previous->setMaximumWidth(38);
         previous->setAccessibleName(UILanguage::text("Previous mark"));
-        next = button(markerRow, UILanguage::text("Next mark"));
+        next = button(markerRow, {});
+        next->setIcon(dialog.style()->standardIcon(QStyle::SP_MediaSkipForward));
+        next->setMaximumWidth(38);
         next->setAccessibleName(UILanguage::text("Next mark"));
         previous->setToolTip(UILanguage::text("Previous marker (Shift+Tab)"));
         next->setToolTip(UILanguage::text("Next marker (Tab)"));
@@ -161,7 +173,14 @@ struct Widgets {
         addMarker->setToolTip(UILanguage::text("Add a marker at the current position (M)"));
         deleteMarker->setToolTip(UILanguage::text("Delete the selected marker (Delete)"));
         markerRow->addStretch(1);
-        fragmentAction =button(markerRow,UILanguage::text("Cut fragment (D)"));
+        // The second row already held the selected interval. Give its
+        // contextual cut/keep action that space as well. Four marker controls
+        // stay together and the longer Russian labels remain legible on a
+        // smaller or high-DPI screen.
+        auto* selectionRow = new QHBoxLayout;
+        trackLayout->addLayout(selectionRow);
+        selectionRow->addWidget(selectionLabel, 1);
+        fragmentAction =button(selectionRow,UILanguage::text("Cut fragment (D)"));
         QPixmap scissors(20,20);scissors.fill(Qt::transparent);
         {
             QPainter p(&scissors);p.setRenderHint(QPainter::Antialiasing);
@@ -170,14 +189,13 @@ struct Widgets {
             p.drawLine(QPointF(6,12),QPointF(16,2));p.drawLine(QPointF(14,12),QPointF(4,2));
         }
         fragmentAction->setIcon(QIcon(scissors));
-        markerHelp =button(markerRow,UILanguage::text("Keys (F1)"));
-        trackLayout->addWidget(selectionLabel);
+        markerHelp =button(selectionRow,UILanguage::text("Keys (F1)"));
     
         auto* motionHeader = new QHBoxLayout;
         trackLayout->addLayout(motionHeader);
         motionHeader->addWidget(new QLabel(UILanguage::text("<b>Original motion</b>"), &dialog));
         motionStatus = new QLabel(&dialog);
-        motionStatus->setWordWrap(true);
+        wrappingLabel(motionStatus);
         motionHeader->addWidget(motionStatus, 1);
         auto* motionDetails=button(motionHeader,UILanguage::text("Adjust motion…"));
         auto* motionOptions = new QWidget(tracks);
@@ -220,7 +238,9 @@ struct Widgets {
         auto* drawingRow = new QHBoxLayout(drawingPanel);
         drawingRow->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(drawingPanel);
-        drawingRow->addWidget(new QLabel(UILanguage::text("Check the suggested area or draw a rectangle."), &dialog), 1);
+        auto* drawingInstructions = new QLabel(UILanguage::text("Check the suggested area or draw a rectangle."), &dialog);
+        wrappingLabel(drawingInstructions);
+        drawingRow->addWidget(drawingInstructions, 1);
         finishDrawing = button(drawingRow, UILanguage::text("Use this area"));
         cancelDrawing = button(drawingRow, UILanguage::text("Cancel selection"));
         drawingPanel->hide();

@@ -16,6 +16,26 @@
 #include <QVideoFrame>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QDebug>
+
+// Keep failures actionable across platform styles and font scales.
+static bool editorControlsContained(QDialog& dialog)
+{
+    QApplication::processEvents();
+    for (auto* w : dialog.findChildren<QWidget*>()) {
+        if (!w->isVisible() || (!qobject_cast<QPushButton*>(w) && !qobject_cast<QComboBox*>(w))) continue;
+        const QRect rect(w->mapTo(&dialog, QPoint()), w->size());
+        // Navigation/zoom icons intentionally use compact fixed widths.
+        const auto min = w->minimumSizeHint().boundedTo(w->maximumSize());
+        if (!dialog.rect().contains(rect) || rect.width() < min.width() || rect.height() < min.height()) {
+            const auto* button = qobject_cast<QPushButton*>(w);
+            qCritical() << "Editor control clipped:" << (button ? button->text() : w->accessibleName())
+                        << "geometry" << rect << "minimum" << min << "dialog" << dialog.size();
+            return false;
+        }
+    }
+    return true;
+}
 
 static bool checkVideoEditor(const QString& captureDir)
 {
@@ -63,13 +83,14 @@ static bool checkVideoEditor(const QString& captureDir)
         const auto initialSize=dialog->size();
         dialog->resize(760,560);
         auto contained=[&]{
-            QApplication::processEvents();
-            for(auto* w:dialog->findChildren<QWidget*>()) {
-                if(w->isVisible() && (qobject_cast<QPushButton*>(w)||qobject_cast<QComboBox*>(w)))
-                    if(!dialog->rect().contains(QRect(w->mapTo(dialog,QPoint()),w->size())))return false;
-            }
-            return add->isVisible() && remove->isVisible() && action->isVisible()
+            if (!editorControlsContained(*dialog)) return false;
+            const bool usable = add->isVisible() && remove->isVisible() && action->isVisible()
                 && apply->isVisible() && cut->width()>500 && dialog->width()<=900;
+            if (!usable) qCritical() << "Compact editor geometry:" << dialog->size()
+                << "minimum" << dialog->minimumSizeHint() << "timeline" << cut->size()
+                << "marker / remove / action / apply visibility" << add->isVisible() << remove->isVisible()
+                << action->isVisible() << apply->isVisible();
+            return usable;
         };
         CHECK(contained());
         CHECK(add->mapTo(dialog,QPoint()).y()==remove->mapTo(dialog,QPoint()).y());
@@ -78,6 +99,22 @@ static bool checkVideoEditor(const QString& captureDir)
         CHECK(motionMode->mapTo(dialog,QPoint()).y()>details->mapTo(dialog,QPoint()).y());
         details->click();
         CHECK(!motionMode->isVisible() && contained());
+        // A larger font should not force the principal marker toolbar out of
+        // a compact window. Keep the same check, including the optional controls.
+        const auto baseFont = dialog->font();
+        for (const qreal scale : {1.25, 1.5}) {
+            auto font=baseFont;
+            if (font.pointSizeF()>0) font.setPointSizeF(font.pointSizeF()*scale);
+            else font.setPixelSize(qMax(1,qRound(font.pixelSize()*scale)));
+            dialog->setFont(font);
+            dialog->resize(760,560);
+            CHECK(contained());
+            details->click();
+            CHECK(motionMode->isVisible() && contained());
+            details->click();
+            CHECK(!motionMode->isVisible() && contained());
+        }
+        dialog->setFont(baseFont);
         dialog->resize(initialSize);
         QApplication::processEvents();
         auto drag=[](QWidget* track,double from,double to) {
@@ -128,7 +165,11 @@ static bool checkVideoEditor(const QString& captureDir)
             QEventLoop wait; QTimer::singleShot(50,&wait,&QEventLoop::quit); wait.exec();
             if(media->error()!=QMediaPlayer::NoError)break;
         }
-        if(media->error()!=QMediaPlayer::NoError)std::fprintf(stderr,"Media error: %s\n",media->errorString().toUtf8().constData());
+        if (!(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2 && media->hasAudio()))
+            qCritical() << "Playback failed: state" << media->playbackState()
+                        << "status" << media->mediaStatus() << "ms" << media->position()
+                        << "rendered" << rendered << "audio" << media->hasAudio()
+                        << "video" << media->hasVideo() << "error" << media->errorString();
         CHECK(media->playbackState()==QMediaPlayer::PlayingState && media->position()>500 && rendered>=2 && media->hasAudio());
         key(Qt::Key_Space);
         CHECK(media->playbackState()!=QMediaPlayer::PlayingState);

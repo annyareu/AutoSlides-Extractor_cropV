@@ -721,6 +721,13 @@ if(AUTOSLIDES_REGION_TESTS)
     target_link_libraries(AutoSlidesHybridVisualTests PRIVATE AutoSlidesDesktopObjects)
     add_test(NAME hybrid_visual COMMAND AutoSlidesHybridVisualTests)
     set_tests_properties(desktop_gui_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+    if(WIN32 AND EXISTS "$ENV{WINDIR}/Fonts")
+        # Windows offscreen uses the basic font database, not the native
+        # Windows backend. Without a font directory it draws placeholder
+        # glyphs and uses unrealistic text widths for its geometry tests.
+        file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" _ase_windows_fonts)
+        set_property(TEST desktop_gui_geometry APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=${_ase_windows_fonts}")
+    endif()
     qt6_add_executable(AutoSlidesDuplicateTests tests/duplicate_order_test.cpp)
     target_link_libraries(AutoSlidesDuplicateTests PRIVATE AutoSlidesDesktopObjects)
     set_target_properties(AutoSlidesDuplicateTests PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
