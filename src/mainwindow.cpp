@@ -313,7 +313,7 @@ MainWindow::MainWindow(QWidget *parent)
     updateControlButtons();
     updateQueueTable();
 
-    setWindowTitle("AutoSlides Extractor v2.3.2");
+    setWindowTitle("AutoSlides Extractor v2.3.3");
     for (auto* label : {m_analysisAreaLabel, m_mlModelInfoLabel,
                         m_frameExtractionPercentLabel, m_slideProcessingPercentLabel})
         label->setProperty("_aseDynamic", true);

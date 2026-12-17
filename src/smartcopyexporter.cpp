@@ -579,7 +579,13 @@ VideoExportResult SmartCopyExporter::exportFolder(const QString& slidesDir,const
                         if(e.copy)avCheck(av_packet_copy_props(encoded.get(),packet.get()),"Copy video packet properties");
                         else if(key)encoded->flags=AV_PKT_FLAG_KEY;
                         encoded->pts=e.pts;encoded->dts=e.dts;
-                        encoded->duration=(!e.copy&&k==plan.entries.size())?duration-e.pts:e.duration;
+                        // MP4 sample durations advance DTS. With B-frames the last
+                        // PTS can drift even though the decode clock ends exactly
+                        // on the source duration. Preserve that final sample too.
+                        encoded->duration=e.duration;
+                        if(!e.copy && k==plan.entries.size() &&
+                           (e.duration>duration || duration-e.duration+plan.entries.front().dts!=e.dts))
+                            encoded->duration=duration-e.pts;
                         encoded->stream_index=vi;encoded->pos=-1;
                         avCheck(av_interleaved_write_frame(out.p,encoded.get()),"Write hybrid video");
                     }

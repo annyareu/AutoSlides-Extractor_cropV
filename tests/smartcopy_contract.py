@@ -71,6 +71,36 @@ def write_json(path, value):
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
+def check_last_sample_clock(root, source, motion, common, export):
+    # Introduce 1 ms of PTS drift in the last GOP. DTS, sample durations
+    # and AAC stay unchanged. The final GOP becomes sparse stills on export.
+    shifted = root / "drift.mp4"
+    ffmpeg("-i", source, "-map", "0", "-c", "copy", "-bsf:v",
+           r"setts=pts=PTS+if(gte(PTS\,132000)\,12\,0):dts=DTS:duration=DURATION",
+           "-movie_timescale", "12000", "-video_track_timescale", "12000",
+           "-use_editlist", "1", shifted)
+    src = probe(shifted, "-select_streams", "v:0", "-show_streams", "-show_packets")
+    packets = src["packets"]
+    assert src["streams"][0]["duration_ts"] == 144000
+    assert max(p["pts"] for p in packets) == 143012
+    assert packets[-1]["dts"] - packets[0]["dts"] + packets[-1]["duration"] == 144000
+    marks = root / "drift.motion-intervals.json"
+    write_json(marks, {**motion, "source": {**motion["source"],
+               "path": shifted.resolve().as_posix(), "size": shifted.stat().st_size,
+               "mtimeMs": shifted.stat().st_mtime_ns // 1000000}})
+    args = [shifted if x == source else x for x in common]
+    opts = [marks if x == root / "motion-intervals.json" else x for x in export]
+    result = run([*args, "--output", root / "drift-check", *opts])
+    events = [json.loads(line) for line in result.stdout.decode("utf-8").splitlines()]
+    output = Path(next(e["path"] for e in events if e["event"] == "video_exported"))
+    got = probe(output, "-select_streams", "v:0", "-show_streams", "-show_packets")
+    assert got["streams"][0]["codec_tag_string"] == "avc3"
+    assert got["streams"][0]["duration_ts"] == 144000
+    assert got["packets"][-1]["pts"] == 143012
+    assert audio_hash(shifted) == audio_hash(output)
+    print("B-frame tail: 1 ms presentation drift preserves the 12 s decode clock.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -135,6 +165,8 @@ def main():
         assert audio_hash(source) == audio_hash(output), "Decoded audio differs"
         print(f"Native Smart Copy: {len(original_frames)} -> {len(output_frames)} frames, "
               "48 original motion frames pixel-identical, duration and decoded audio identical.", flush=True)
+
+        check_last_sample_clock(root, source, motion, common, export)
 
         automatic = run([*common, "--output", root / "automatic", "--export-video",
                          "--video-smart-copy", "--video-auto-motion", "--video-height", "0",
