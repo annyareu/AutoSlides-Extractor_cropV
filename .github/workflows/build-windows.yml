@@ -458,7 +458,7 @@ jobs:
             $n = $Name.ToLowerInvariant()
             # Leave MSVC runtime to windeployqt --compiler-runtime; don't re-resolve from System32.
             if ($n -match '^(api-ms-|ext-ms-|ucrtbase|vcruntime|msvcp|concrt|msvc)') { return $true }
-            # Windows OS DLLs (always present on supported targets). dumpbin casing varies.
+            # Windows components, including the OS media stack used by Qt Multimedia.
             $systemNames = @(
               "kernel32.dll","user32.dll","gdi32.dll","gdi32full.dll","advapi32.dll","shell32.dll",
               "ole32.dll","oleaut32.dll","comdlg32.dll","comctl32.dll","combase.dll","shlwapi.dll",
@@ -471,7 +471,8 @@ jobs:
               "userenv.dll","netapi32.dll","wtsapi32.dll","pdh.dll","psapi.dll",
               "dbghelp.dll","imagehlp.dll","wintrust.dll","wldap32.dll","normaliz.dll",
               "dnsapi.dll","mpr.dll","powrprof.dll","bluetoothapis.dll",
-              "mfplat.dll","mf.dll","mfreadwrite.dll","propsys.dll","runtimeobject.dll",
+              "mfplat.dll","mf.dll","mfreadwrite.dll","dxva2.dll","evr.dll",
+              "propsys.dll","runtimeobject.dll",
               "directml.dll","authz.dll","winhttp.dll","wininet.dll","urlmon.dll",
               "uiautomationcore.dll","inputhost.dll","textinputframework.dll",
               "coremessaging.dll","coreuicomponents.dll","windows.ui.dll",
