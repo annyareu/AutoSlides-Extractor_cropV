@@ -289,7 +289,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
         else motionStatus->setText(UILanguage::text("%1 marked").arg(qulonglong(review.motion.size())));
         cutStatus->setToolTip(UILanguage::text("Green ranges appear in the final video, in source order, with their audio."));
         motionStatus->setToolTip(UILanguage::text("Blue ranges keep the original moving image when they intersect the kept video."));
-        saveMarks->setEnabled(!review.output.empty() && !kept.empty());
+        saveMarks->setEnabled((!review.output.empty() || !review.editMarkers.empty()) && !kept.empty());
         resetMarks->setEnabled(!review.output.empty() || !review.editMarkers.empty());
         refreshSelection();
         apply->setEnabled(!kept.empty() && !drawing);
@@ -324,9 +324,9 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     };
     cutTrack->beforeEdit=checkpoint;
     cutTrack->selectionChanged=refreshSelection;
-    auto replaceCuts = [&](std::vector<Range> marks, bool keep) {
+    auto replaceCuts = [&](std::vector<Range> marks, bool keep, std::vector<Time> points = {}) {
         checkpoint();
-        review.editMarkers.clear();
+        review.editMarkers = std::move(points);
         cutTrack->clearChoice();
         review.output = keep ? EditSegments::complement(marks, duration) : std::move(marks);
         review.cutMode = MotionMap::CutMode::Exclude;
@@ -335,16 +335,16 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     };
     QObject::connect(importMarks, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
-        if (auto result = EditMarks::importDialog(&dialog, marksDir, duration)) {
+        if (auto result = EditMarks::importDialog(&dialog, marksDir, duration, source)) {
             const Time first = result->marks.empty() ? 0 : result->marks.front().start;
-            replaceCuts(std::move(result->marks), result->keep);
+            replaceCuts(std::move(result->marks), result->keep, std::move(result->markers));
             seek(first);
         }
     });
     QObject::connect(saveMarks, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
         EditMarks::saveDialog(&dialog, marksDir, source, review.output,
-                              false, duration);
+                              false, duration, review.editMarkers);
     });
     QObject::connect(resetMarks, &QPushButton::clicked, &dialog, [&] {
         stopPlayback();
@@ -446,7 +446,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     shortcut(Qt::CTRL | Qt::Key_Y,[&]{if(!drawing)restore(redo,undo);});
     auto saveProject=[&]{if(!drawing && apply->isEnabled())apply->click();};
     shortcut(Qt::CTRL | Qt::Key_S,saveProject);
-    shortcut(Qt::CTRL | 0x042b,saveProject);
+    shortcut(QKeySequence(int(Qt::CTRL) | 0x042b),saveProject);
     shortcut(Qt::Key_F1,showKeys);
     shortcut(Qt::SHIFT | Qt::Key_Left,[&]{step(-10*second);},true);
     shortcut(Qt::SHIFT | Qt::Key_Right,[&]{step(10*second);},true);

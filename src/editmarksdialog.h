@@ -1,5 +1,5 @@
 #pragma once
-#include "editmarks.h"
+#include "editmarksxml.h"
 #include "uilanguage.h"
 #include <QApplication>
 #include <QClipboard>
@@ -43,7 +43,7 @@ public:
             }
         }
         QMessageBox::warning(this, UILanguage::text("Import times"),
-                             UILanguage::text("Choose a plain text file, SRT subtitles or an EDL cut list."));
+                             UILanguage::text("Choose a plain text file, SRT, EDL, SSP or XTL."));
     }
 protected:
     bool canInsertFromMimeData(const QMimeData* data) const override
@@ -69,6 +69,11 @@ inline QString summary(const Result& result, Time duration)
     case Error::Bounds: return text("Line %1. Check the order and stay within 00:00 to %2.")
             .arg(result.line).arg(QString::fromStdString(timeText(duration)));
     case Error::NothingLeft: return text("The cuts remove the entire video. Change the times.");
+    case Error::ConflictingMarks: return text("Conflicting marks. Check overlapping intervals and missing or contradictory actions.");
+    case Error::XmlSchema: return text("Line %1. Unsupported or damaged SSP/XTL structure. Import one video's cut list.").arg(result.line);
+    case Error::XmlSource: return text("Line %1. The project refers to a different video or multiple sources.").arg(result.line);
+    case Error::XmlDuration: return text("The project duration does not match the current video.");
+    case Error::XmlAction: return text("Line %1. This project contains an operation other than selecting parts of one video.").arg(result.line);
     case Error::None: break;
     }
     Time total = 0;
@@ -79,7 +84,7 @@ inline QString summary(const Result& result, Time duration)
         .arg(QString::fromStdString(timeText(first.start)), QString::fromStdString(timeText(first.end)));
 }
 
-inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, Time duration)
+inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, Time duration, const QString& sourcePath={})
 {
     using UILanguage::text;
     QDialog dialog(parent);
@@ -93,8 +98,8 @@ inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, T
     top->addWidget(open);
     top->addStretch();
     top->addWidget(prompt);
-    auto* hint = new QLabel(text("S03:30-11:50 keeps a part. D05:00-05:30 cuts from it. "
-                                "For precise times use 01:03:30.250. EDL cuts use seconds and action 0."), &dialog);
+    auto* hint = new QLabel(text("Example: 00:03:30,000 --> 00:11:50,000 S. With SRT suffixes, only S keeps listed parts; "
+                                "D or mixed S/D cuts D and keeps the rest. SSP, XTL, SRT and EDL accepted."), &dialog);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     auto* input = new TextBox(&dialog);
@@ -118,7 +123,9 @@ inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, T
     layout->addWidget(buttons);
     Result result;
     auto update = [&] {
-        result = parse(input->toPlainText().toStdString(), duration, keep->isChecked());
+        const auto body=input->toPlainText();
+        result = looksLikeSolveigXml(body) ? parseSolveigXml(body,duration,sourcePath)
+                                           : parse(body.toStdString(),duration,keep->isChecked());
         const bool valid = result.error == Error::None;
         const bool choice = result.usesChoice || !valid;
         label->setEnabled(choice);
@@ -137,10 +144,10 @@ inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, T
         QApplication::clipboard()->setText(text(
             "Use the subtitles below to select the parts I request.\n"
             "Return only time ranges, one per line, in source order.\n"
-            "S03:30-11:50 keeps a part. D05:00-05:30 cuts from it.\n"
-            "With only D lines, keep everything else.\n"
-            "Use MM:SS or HH:MM:SS. Add .mmm for milliseconds if needed.\n"
-            "Use original timestamps. Omit subtitles, comments and formatting.\n"
+            "00:03:30,000 --> 00:11:50,000 S\n"
+            "End every line with S (keep) or D (cut). Only S keeps listed parts.\n"
+            "D alone or mixed S/D cuts D and keeps everything else. Do not overlap S and D.\n"
+            "Use original SRT timestamps without changing their precision. Omit subtitle text and comments.\n"
             "My request and subtitles follow."));
         prompt->setText(text("Prompt copied"));
     });
@@ -153,7 +160,7 @@ inline std::optional<Result> importDialog(QWidget* parent, const QString& dir, T
 }
 
 inline void saveDialog(QWidget* parent, const QString& dir, const QString& source,
-                       const Ranges& marks, bool keep, Time duration)
+                       const Ranges& marks, bool keep, Time duration,const std::vector<Time>& markers={})
 {
     using UILanguage::text;
     const auto title = text("Save marks");
@@ -180,7 +187,7 @@ inline void saveDialog(QWidget* parent, const QString& dir, const QString& sourc
         QMessageBox::warning(parent, title, text("Choose a .txt or .edl file name."));
         return;
     }
-    const auto data = QByteArray::fromStdString(format(marks, keep, duration, ext == "edl"));
+    const auto data = QByteArray::fromStdString(format(marks, keep, duration, ext == "edl",markers));
     if (data.isEmpty()) {
         QMessageBox::information(parent, title, text("There are no cuts. Save as .txt to keep the whole video."));
         return;

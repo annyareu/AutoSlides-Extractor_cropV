@@ -6,10 +6,10 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
+#include <QFontMetrics>
 #include <QPolygon>
 #include <cmath>
 #include <functional>
-#include <limits>
 #include <optional>
 
 namespace Editor {
@@ -394,17 +394,19 @@ private:
         const int labelWidth=std::max(fm.horizontalAdvance(axisStamp(window_.start)),
                                       fm.horizontalAdvance(axisStamp(window_.end)));
         const int minSpacing=labelWidth+12;
-        const auto slots=std::max(1,(width()-12)/std::max(1,minSpacing));
-        const Time target=std::max<Time>(1,span/slots);
-        Time power=1;
-        while(power<=target/10)power*=10;
-        Time step=power;
-        if(target>power)step=2*power;
-        if(target>step)step=5*power;
-        if(target>step && power<=std::numeric_limits<Time>::max()/10)step=10*power;
-        // Window width is always at least 1 ms except on sub-ms sources.
-        // On the deepest zoom the labels are in microseconds, so every label
-        // still represents a distinct time.
+        const auto tickSlots=std::max(1,(width()-12)/std::max(1,minSpacing));
+        const Time target=(span-1)/tickSlots+1;
+        // Prefer normal clock subdivisions (seconds, minutes and hours),
+        // instead of producing odd labels such as 01:40, 03:20 and 05:00.
+        constexpr Time steps[]={
+            1,2,5,10,20,50,100,200,500,
+            1000,2000,5000,10000,20000,50000,100000,250000,500000,
+            second,2*second,5*second,10*second,15*second,30*second,
+            60*second,120*second,300*second,600*second,900*second,1800*second,
+            3600*second,7200*second,18000*second,43200*second,86400*second,
+        };
+        Time step=span;
+        for(auto candidate:steps)if(candidate>=target){step=candidate;break;}
         if(span>=10000)step=std::max<Time>(1000,step);
         const int baseline=41+fm.ascent();
         paint.setPen(palette().text().color());

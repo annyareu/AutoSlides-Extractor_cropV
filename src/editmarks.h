@@ -9,9 +9,10 @@ using MotionPlan::Time;
 using Ranges = std::vector<Range>;
 using View = std::string_view;
 
-enum class Error { None, Empty, Syntax, Action, Bounds, NothingLeft };
+enum class Error { None, Empty, Syntax, Action, Bounds, NothingLeft, ConflictingMarks, XmlSchema, XmlSource, XmlDuration, XmlAction };
 struct Result {
     Ranges marks, kept;
+    std::vector<Time> markers; // neutral split points, independent of kept ranges
     bool keep = false, usesChoice = false;
     Error error = Error::None;
     int line = 0;
@@ -103,10 +104,27 @@ inline View word(View& v)
     return token;
 }
 
+// The optional compact suffix is exactly S or D, not a series of actions.
+// Preserve conventional SRT positioning metadata (X1/X2/Y1/Y2), which
+// belongs to caption rendering, and reject anything ambiguous.
+inline bool srtPositioning(View v) {
+    if (v.empty()) return true;
+    while (!v.empty()) {
+        auto token=word(v);
+        if (token.size()<4 ||
+            (token.substr(0,3)!="X1:" && token.substr(0,3)!="X2:" &&
+             token.substr(0,3)!="Y1:" && token.substr(0,3)!="Y2:") ||
+            !digits(token.substr(3))) return false;
+    }
+    return true;
+}
+
 inline Result parse(View text, Time duration, bool keepUnmarked = true)
 {
     Result result;
     Ranges saves, cuts;
+    std::vector<Time> markers;
+    bool explicitSrt = false, unsignedSrt = false;
     if (text.substr(0, 3) == "\xef\xbb\xbf") text.remove_prefix(3);
     const bool subtitles = text.find("-->") != View::npos;
     bool caption = false;
@@ -136,7 +154,15 @@ inline Result parse(View text, Time duration, bool keepUnmarked = true)
             }
             View end = trim(v.substr(arrow + 3));
             r = {readTime(v.substr(0, arrow)), readTime(word(end))};
-            result.usesChoice = true;
+            if (end=="S" || end=="s" || end=="D" || end=="d") {
+                explicitSrt = true;
+                keep = end=="S" || end=="s";
+            } else {
+                if (!srtPositioning(end)) return fail(Error::Syntax);
+                unsignedSrt = true;
+                result.usesChoice = true;
+            }
+            if (explicitSrt && unsignedSrt) return fail(Error::ConflictingMarks);
             caption = true;
         } else {
             if (v.front() == '#') continue;
@@ -176,14 +202,35 @@ inline Result parse(View text, Time duration, bool keepUnmarked = true)
         if (r.start < 0 || r.end < 0) return fail(Error::Syntax);
         if (r.end <= r.start || r.end > duration) return fail(Error::Bounds);
         (keep ? saves : cuts).push_back(r);
+        if (explicitSrt) { markers.push_back(r.start); markers.push_back(r.end); }
     }
     if (saves.empty() && cuts.empty()) return fail(Error::Empty);
-    result.keep = !saves.empty();
+    const bool mixedSuffix = explicitSrt && !saves.empty() && !cuts.empty();
+    if (mixedSuffix) {
+        // Unlike the legacy short S/D syntax, opposite marks in this
+        // chronological compact syntax must not overlap. Unmarked material
+        // is preserved, rather than silently removed.
+        auto kept=MotionPlan::normalize(saves,duration);
+        auto removed=MotionPlan::normalize(cuts,duration);
+        size_t i=0,j=0;
+        while(i<kept.size() && j<removed.size()) {
+            if(kept[i].end<=removed[j].start) ++i;
+            else if(removed[j].end<=kept[i].start) ++j;
+            else return fail(Error::ConflictingMarks);
+        }
+    }
+    result.keep = !saves.empty() && !mixedSuffix;
     saves = result.keep ? MotionPlan::normalize(std::move(saves), duration) : Ranges{{0, duration}};
     cuts = MotionPlan::normalize(std::move(cuts), duration);
     result.kept = subtract(saves, cuts);
     if (result.kept.empty()) return fail(Error::NothingLeft);
     result.marks = result.keep ? result.kept : std::move(cuts);
+    if (explicitSrt) {
+        std::sort(markers.begin(),markers.end());
+        markers.erase(std::remove_if(markers.begin(),markers.end(),[&](Time t){return t<=0 || t>=duration;}),markers.end());
+        markers.erase(std::unique(markers.begin(),markers.end()),markers.end());
+        result.markers=std::move(markers);
+    }
     return result;
 }
 
@@ -200,14 +247,47 @@ inline std::string timeText(Time t, bool seconds = false)
     return s;
 }
 
-inline std::string format(const Ranges& marks, bool keep, Time duration, bool edl = false)
+// Keep every recorded microsecond. Use the usual SRT millisecond field
+// when it suffices; write six digits only for a finer editor boundary.
+inline std::string srtTimeText(Time t)
+{
+    auto two=[](Time n){return (n<10 ? "0" : "")+std::to_string(n);};
+    auto whole=t/1000000, fraction=t%1000000;
+    auto decimal=std::to_string(1000000+fraction).substr(1);
+    if(fraction%1000==0) decimal.resize(3);
+    return two(whole/3600)+":"+two(whole/60%60)+":"+two(whole%60)+","+decimal;
+}
+inline std::string format(const Ranges& marks, bool keep, Time duration, bool edl = false,
+                          const std::vector<Time>& markers={})
 {
     std::string text;
     auto ranges = MotionPlan::normalize(marks, duration);
-    if (edl && keep) ranges = subtract({{0, duration}}, ranges);
-    for (auto r : ranges) {
-        if (edl) text += timeText(r.start, true) + " " + timeText(r.end, true) + " 0\n";
-        else text += (keep ? "S" : "D") + timeText(r.start) + "-" + timeText(r.end) + "\n";
+    const auto kept = keep ? ranges : subtract({{0,duration}},ranges);
+    if (edl) {
+        ranges=subtract({{0,duration}},kept);
+        for(auto r:ranges)text+=timeText(r.start,true)+" "+timeText(r.end,true)+" 0\n";
+        return text;
+    }
+    auto append=[&](Range r,bool selected) {
+        text+=srtTimeText(r.start)+" --> "+srtTimeText(r.end)+(selected ? " S\n" : " D\n");
+    };
+    if (markers.empty()) {
+        if (ranges.empty() && !keep) append({0,duration},true);
+        else for(auto r:ranges) append(r,keep);
+    } else {
+        // A complete, disjoint partition retains neutral marker positions as
+        // well as actual cuts, even between two adjacent S or D fragments.
+        std::vector<Time> boundaries{0,duration};
+        for(auto r:kept){boundaries.push_back(r.start);boundaries.push_back(r.end);}
+        for(auto t:markers) if(t>0 && t<duration)boundaries.push_back(t);
+        std::sort(boundaries.begin(),boundaries.end());
+        boundaries.erase(std::unique(boundaries.begin(),boundaries.end()),boundaries.end());
+        size_t k=0;
+        for(size_t i=0;i+1<boundaries.size();++i) {
+            Range r{boundaries[i],boundaries[i+1]};
+            while(k<kept.size() && kept[k].end<=r.start)++k;
+            append(r,k<kept.size() && kept[k].start<=r.start && r.end<=kept[k].end);
+        }
     }
     return text;
 }

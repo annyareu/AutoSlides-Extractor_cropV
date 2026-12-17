@@ -1257,5 +1257,13 @@
   "Add a marker at the current position (M)": "Поставить маркер в текущей позиции (M)",
   "Delete the selected marker (Delete)": "Удалить выбранный маркер (Delete)",
   "Select a fragment on the final video timeline, then draw the area to freeze.": "Выберите отрезок на основной шкале, затем обведите область, которую надо заморозить.",
-  "Automatic motion detection: blue ranges are informational. Use Adjust motion to make manual changes.": "Синие участки найдены автоматически. Для ручных изменений откройте «Настроить движение»."
+  "Automatic motion detection: blue ranges are informational. Use Adjust motion to make manual changes.": "Синие участки найдены автоматически. Для ручных изменений откройте «Настроить движение».",
+  "Choose a plain text file, SRT, EDL, SSP or XTL.": "Выберите текстовый файл, SRT, EDL, SSP или XTL.",
+  "Conflicting marks. Check overlapping intervals and missing or contradictory actions.": "Проверьте пересечения отрезков и отсутствующие или противоречивые отметки.",
+  "Line %1. Unsupported or damaged SSP/XTL structure. Import one video's cut list.": "Строка %1. Неподдерживаемая или повреждённая структура SSP/XTL. Нужна разметка одного видео.",
+  "Line %1. The project refers to a different video or multiple sources.": "Строка %1. Проект относится к другому видео или содержит несколько исходников.",
+  "The project duration does not match the current video.": "Длительность проекта не совпадает с текущим видео.",
+  "Line %1. This project contains an operation other than selecting parts of one video.": "Строка %1. Проект содержит действие, отличное от выбора отрезков одного видео.",
+  "Example: 00:03:30,000 --> 00:11:50,000 S. With SRT suffixes, only S keeps listed parts; D or mixed S/D cuts D and keeps the rest. SSP, XTL, SRT and EDL accepted.": "Пример: 00:03:30,000 --> 00:11:50,000 S. Только S — оставить указанные; D или S/D — убрать D, остальное оставить. SSP, XTL, SRT, EDL.",
+  "Use the subtitles below to select the parts I request.\nReturn only time ranges, one per line, in source order.\n00:03:30,000 --> 00:11:50,000 S\nEnd every line with S (keep) or D (cut). Only S keeps listed parts.\nD alone or mixed S/D cuts D and keeps everything else. Do not overlap S and D.\nUse original SRT timestamps without changing their precision. Omit subtitle text and comments.\nMy request and subtitles follow.": "По субтитрам ниже выбери запрошенные мною части.\nВыведи по одному отрезку на строку, в порядке исходного видео.\n00:03:30,000 --> 00:11:50,000 S\nВ конце каждой строки S (оставить) или D (удалить). Только S — оставить указанные части.\nD или S/D — удалить D, остальное оставить. Не допускать пересечений S и D.\nНе меняй точность исходных меток SRT. Не выводи текст субтитров и комментарии.\nДалее мой запрос и субтитры."
 }

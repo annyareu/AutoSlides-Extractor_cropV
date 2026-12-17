@@ -55,5 +55,34 @@ int main()
     check(parse(" \n",duration).error == Error::Empty);
     check(parse("S9999999999999999999999:00-00:00",duration).error == Error::Syntax);
     check(parse("S00:01-00:03\nS00:02-00:04",duration).marks == Ranges{{sec,4*sec}});
+    auto suffixS=parse("00:00:03,012 --> 00:00:05,456789 S",duration,false);
+    check(suffixS.keep && !suffixS.usesChoice && suffixS.kept==Ranges{{3012000,5456789}});
+    auto suffixD=parse("00:00:03,012 --> 00:00:05,456789 d",duration,true);
+    check(!suffixD.keep && !suffixD.usesChoice && suffixD.marks==suffixS.marks);
+    check(suffixD.kept==Ranges{{0,3012000},{5456789,duration}});
+    auto suffixMixed=parse("00:00:08,001 --> 00:00:09,001 D\n"
+                           "00:00:03,000 --> 00:00:05,000 S",duration,false);
+    check(!suffixMixed.keep && !suffixMixed.usesChoice &&
+          suffixMixed.kept==Ranges{{0,8001000},{9001000,duration}});
+    check(suffixMixed.markers==std::vector<Time>{3*sec,5*sec,8001000,9001000});
+    auto touching=parse("00:00:01,000 --> 00:00:02,000 D\n00:00:02,000 --> 00:00:03,000 S",duration);
+    check(touching.error==Error::None && touching.kept==Ranges{{0,sec},{2*sec,duration}});
+    auto conflict=parse("00:00:01,000 --> 00:00:05,000 D\n00:00:02,000 --> 00:00:03,000 S",duration);
+    check(conflict.error==Error::ConflictingMarks && conflict.kept.empty() && conflict.marks.empty() && conflict.markers.empty());
+    check(parse("00:00:01,000 --> 00:00:02,000 S\n00:00:03,000 --> 00:00:04,000",duration).error==Error::ConflictingMarks);
+    check(parse("00:00:01,000 --> 00:00:02,000 DS",duration).error==Error::Syntax);
+    check(parse("00:00:01,000 --> 00:00:02,000 X1:10 X2:40 Y1:10 Y2:30\ncaption",duration).kept==Ranges{{sec,2*sec}});
+    check(srtTimeText(0)=="00:00:00,000");
+    check(srtTimeText(3012000)=="00:00:03,012");
+    check(srtTimeText(5456789)=="00:00:05,456789");
+    check(srtTimeText(3723123456)=="01:02:03,123456");
+    check(format(suffixS.marks,true,duration)=="00:00:03,012 --> 00:00:05,456789 S\n");
+    auto neutral=std::vector<Time>{sec,2*sec,4*sec,6*sec};
+    auto fullMarks=format({{2*sec,6*sec}},false,10*sec,false,neutral);
+    auto reopened=parse(fullMarks,10*sec);
+    check(reopened.kept==Ranges{{0,2*sec},{6*sec,10*sec}} && reopened.markers==neutral);
+    check(parse(format({},false,10*sec),10*sec).kept==Ranges{{0,10*sec}});
+    auto allKept=parse(format({},false,10*sec,false,neutral),10*sec);
+    check(allKept.kept==Ranges{{0,10*sec}} && allKept.markers==neutral);
     std::cout << count << " checks passed\n";
 }

@@ -178,7 +178,8 @@ static bool check(QApplication& app, const QDir& dir)
             auto* input = importer.findChild<QPlainTextEdit*>();
             auto* replace = button(importer, "Replace marks");
             CHECK(input && replace && !replace->isEnabled());
-            input->setPlainText("S00:00-00:03\nD00:01-00:02");
+            input->setPlainText("00:00:00,000 --> 00:00:01,000 S\n00:00:01,000 --> 00:00:02,000 D\n"
+                                "00:00:02,000 --> 00:00:03,000 S\n00:00:03,000 --> 00:00:04,000 D");
             CHECK(replace->isEnabled());
             CHECK(capture(importer, dir, "import"));
             replace->click();
