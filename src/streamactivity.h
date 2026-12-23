@@ -63,4 +63,72 @@ public:
         return merged;
     }
 };
+
+// Classifies contiguous non-black NO_ZOOM spans as embedded VIDEO vs STATIC
+// using the exact thresholds from ase_smartcopy_v3.py (skipping first 3 entry frames).
+struct NoZoomSpanStats {
+    double activeFrac = 0.0;
+    double avgLpRightPct = 0.0;
+    int innerFrames = 0;
+    MotionPlan::Time durationUs = 0;
+};
+
+inline bool isVideoNoZoomSpan(const NoZoomSpanStats& s) {
+    return s.durationUs >= 1500000 && s.innerFrames >= 1 &&
+           (s.activeFrac >= 0.28 || s.avgLpRightPct >= 0.70);
+}
+
+class NoZoomClassifier {
+    using Time = MotionPlan::Time;
+    bool inSpan_ = false;
+    Time spanStart_ = 0;
+    Time spanEnd_ = 0;
+    int totalFrames_ = 0;
+    int innerFrames_ = 0;
+    int activeFrames_ = 0;
+    double lpSum_ = 0.0;
+    std::vector<MotionPlan::Range> videoZones_;
+
+    void closeSpan() {
+        if (!inSpan_) return;
+        const NoZoomSpanStats stats{
+            innerFrames_ > 0 ? double(activeFrames_) / double(innerFrames_) : 0.0,
+            innerFrames_ > 0 ? lpSum_ / double(innerFrames_) : 0.0,
+            innerFrames_,
+            spanEnd_ - spanStart_
+        };
+        if (isVideoNoZoomSpan(stats))
+            videoZones_.push_back({spanStart_, spanEnd_});
+        inSpan_ = false;
+        totalFrames_ = innerFrames_ = activeFrames_ = 0;
+        lpSum_ = 0.0;
+    }
+public:
+    void observe(bool isNoZoom, bool isBlackRight, double lpFullRightPct, double epOutPct, Time t) {
+        if (isNoZoom && !isBlackRight) {
+            if (!inSpan_) {
+                inSpan_ = true;
+                spanStart_ = t;
+                spanEnd_ = t;
+                totalFrames_ = 0;
+                innerFrames_ = 0;
+                activeFrames_ = 0;
+                lpSum_ = 0.0;
+            }
+            spanEnd_ = t;
+            ++totalFrames_;
+            if (totalFrames_ > 3) {
+                ++innerFrames_;
+                if (lpFullRightPct >= 0.35 || epOutPct >= 0.25) ++activeFrames_;
+                lpSum_ += lpFullRightPct;
+            }
+        } else {
+            closeSpan();
+        }
+    }
+    std::vector<MotionPlan::Range> finish() {
+        closeSpan();
+        return videoZones_;
+    }
+};
 }

@@ -8,6 +8,47 @@ namespace ASEScreen {
 // two frame edges with two strong boundaries and a textured interior.
 struct Panel { int x = 0, y = 0, width = 0, height = 0; };
 
+// Zoom virtual-background layout zones (matching ase_smartcopy_v3.py).
+// Reference coordinates are defined on a 480x270 canvas and scaled to (w, h).
+enum class ZoomLayout {
+    NoZoom,
+    LargeLeft,
+    LargeRight,
+    SmallTopRight
+};
+
+inline Panel scaleRefBox(int x0, int y0, int x1, int y1, int w, int h) {
+    if (w <= 0 || h <= 0 || x1 <= x0 || y1 <= y0) return {};
+    const int sx0 = std::clamp((x0 * w) / 480, 0, w);
+    const int sy0 = std::clamp((y0 * h) / 270, 0, h);
+    const int sx1 = std::clamp((x1 * w) / 480, sx0, w);
+    const int sy1 = std::clamp((y1 * h) / 270, sy0, h);
+    return {sx0, sy0, sx1 - sx0, sy1 - sy0};
+}
+
+// Exclusion mask covering the speaker webcam region for a confirmed Zoom layout.
+// Returns an empty Panel for NoZoom so faces inside embedded videos are never masked.
+inline Panel zoomMask(ZoomLayout layout, int w, int h) {
+    switch (layout) {
+    case ZoomLayout::LargeLeft:     return scaleRefBox(0,   0, 330, 270, w, h);
+    case ZoomLayout::LargeRight:    return scaleRefBox(225, 0, 480, 170, w, h);
+    case ZoomLayout::SmallTopRight: return scaleRefBox(295, 0, 480,  95, w, h);
+    case ZoomLayout::NoZoom:        return {};
+    }
+    return {};
+}
+
+// Probe box used for HSV virtual-background histogram correlation.
+inline Panel zoomProbeBox(ZoomLayout layout, int w, int h) {
+    switch (layout) {
+    case ZoomLayout::LargeLeft:     return scaleRefBox(10,  10, 310, 160, w, h);
+    case ZoomLayout::LargeRight:    return scaleRefBox(240, 10, 465, 105, w, h);
+    case ZoomLayout::SmallTopRight: return scaleRefBox(310,  5, 475,  70, w, h);
+    case ZoomLayout::NoZoom:        return {};
+    }
+    return {};
+}
+
 inline Panel cornerPanel(const unsigned char* gray, std::size_t stride, int w, int h) {
     if (!gray || w < 160 || h < 90 || stride < std::size_t(w)) return {};
     Panel best;

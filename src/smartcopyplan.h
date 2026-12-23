@@ -96,4 +96,55 @@ inline Output build(const std::vector<Packet>& packets, Time end,
     if(out.entries.empty()) throw std::logic_error("Empty output");
     return out;
 }
+
+// Segment classification matching ase_smartcopy_v3.py Stage 2:
+// EncodeStaticHold / EncodeVideoBridge (head & tail) / StreamCopyCore ([first_I..last_I]).
+enum class SegmentMode { EncodeStaticHold, EncodeVideoBridge, StreamCopyCore };
+struct Segment { SegmentMode mode; Time start; Time end; size_t packets; };
+
+inline std::vector<Segment> describeSegments(const Output& out, Time end,
+                                             const std::vector<Range>& videoZones = {}) {
+    std::vector<Segment> segments;
+    if (out.entries.empty()) return segments;
+    const auto normalized = MotionPlan::normalize(videoZones, end);
+    auto inVideo = [&](Time pts) {
+        for (const auto& z : normalized)
+            if (pts >= z.start && pts < z.end) return true;
+        return false;
+    };
+    for (size_t i = 0; i < out.entries.size();) {
+        const auto& first = out.entries[i];
+        const SegmentMode mode = first.copy
+            ? SegmentMode::StreamCopyCore
+            : (inVideo(first.pts) ? SegmentMode::EncodeVideoBridge : SegmentMode::EncodeStaticHold);
+        size_t j = i + 1;
+        while (j < out.entries.size()) {
+            const auto& e = out.entries[j];
+            const SegmentMode m = e.copy
+                ? SegmentMode::StreamCopyCore
+                : (inVideo(e.pts) ? SegmentMode::EncodeVideoBridge : SegmentMode::EncodeStaticHold);
+            if (m != mode) break;
+            ++j;
+        }
+        const Time stop = j < out.entries.size() ? out.entries[j].pts : end;
+        segments.push_back({mode, first.pts, stop, j - i});
+        i = j;
+    }
+    return segments;
+}
+
+// Verifies strictly monotonic DTS and a positive trailing sample duration inside [0, end].
+inline bool verifyPlanClock(const Output& out, Time end) {
+    if (out.entries.empty() || end <= 0) return false;
+    for (size_t i = 0; i < out.entries.size(); ++i) {
+        const auto& e = out.entries[i];
+        if (e.duration <= 0 || e.dts > e.pts) return false;
+        if (i > 0 && e.dts <= out.entries[i - 1].dts) return false;
+    }
+    const auto& last = out.entries.back();
+    const Time tailDur = (last.duration > end || end - last.duration + out.entries.front().dts != last.dts)
+        ? (end - last.pts)
+        : last.duration;
+    return tailDur > 0;
+}
 }

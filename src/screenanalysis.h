@@ -31,6 +31,8 @@ class Analysis {
     std::unique_ptr<Detector> detail;
     StreamActivity stream;
     PresenterWindow presenter;
+    HsvBackgroundHist roomHist_;
+    ZoomHysteresis roomHyst_;
     TextPattern previousText;
     bool stableText=false;
     bool edgeSeen=false;
@@ -80,7 +82,11 @@ public:
                     splitX=bound;
                     smallPane=r.width()*r.height()<=target.width()*target.height()/8
                         && (mapped.includes.isEmpty()||mapped.includes.front()==QRect(QPoint(0,0),target));
-                    if(widePane||smallPane)presenter.remember(image,seedPane);
+                    if(widePane||smallPane){
+                        presenter.remember(image,seedPane);
+                        roomHist_.seedFromFaceCenter(image.data,image.step[0],image.cols,image.rows,
+                            seedPane.x+seedPane.width*0.5);
+                    }
                     if(smallPane)presenter.initialPosition(seedPane);
                 }
             }
@@ -121,7 +127,12 @@ public:
                     }
                 }
             }else{
-                tracked=presenter.locate(image,t);
+                const ZoomLayout rawLayout=roomHist_.hasSeed()
+                    ? roomHist_.classify(image.data,image.step[0],image.cols,image.rows)
+                    : ZoomLayout::SmallTopRight;
+                const ZoomLayout layout=roomHyst_.update(rawLayout,false,0.0,t);
+                // Do NOT mask a face inside an embedded video when virtual Zoom background is absent.
+                tracked=(layout==ZoomLayout::NoZoom) ? cv::Rect{} : presenter.locate(image,t);
                 desktop=true; // old small rectangle may now contain useful content
             }
             if(before!=desktop){boundary=true;stableText=false;previousText=TextPattern{};}
@@ -185,7 +196,7 @@ public:
             }
             if(boundary||t>=nextEvent_){
                 changed=detail->observe(view.data,view.step[0],view.cols,view.rows,t);
-                if(changed||boundary)nextEvent_=t+300000;
+                if(changed||boundary)nextEvent_=t+defaultScreenCadenceUs;
                 if(stableText)changed=false;
             }
         }else detail.reset();

@@ -10,6 +10,10 @@ namespace ASEScreen {
 // Shorter pauses bridge neighbouring actions. Beyond this gap, hold
 // the last image. Isolated changes are still captured at their exact PTS.
 inline constexpr MotionPlan::Time defaultStillUs = 1250000;
+// Approved screen-capture step cadence inside active change zones (0.2-1.5 s, default 0.3 s).
+inline constexpr MotionPlan::Time defaultScreenCadenceUs = 300000;
+inline constexpr MotionPlan::Time minScreenCadenceUs = 200000;
+inline constexpr MotionPlan::Time maxScreenCadenceUs = 1500000;
 class Detector {
     using Time = MotionPlan::Time;
     struct Patch {
