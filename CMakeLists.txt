@@ -542,8 +542,8 @@ set(HEADERS
     src/trashmetadata.h
     src/timelinemetadata.h
     src/cropentry.h
-545:     src/cropmetadata.h
-546:     src/cropmanager.h
+    src/cropmetadata.h
+    src/cropmanager.h
     src/cropimageview.h
     src/reviewitemwidget.h
     src/reviewslidesdialog.h
