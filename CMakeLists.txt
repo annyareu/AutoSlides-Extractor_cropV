@@ -21,7 +21,7 @@
 #   PKG_CONFIG_PATH   - Paths to .pc files for pkg-config
 
 cmake_minimum_required(VERSION 3.16)
-project(AutoSlidesExtractor VERSION 2.3.3 LANGUAGES CXX)
+project(AutoSlidesExtractor VERSION 2.3.4 LANGUAGES CXX)
 
 # Enable resource compiler on Windows
 if(WIN32)
@@ -542,8 +542,8 @@ set(HEADERS
     src/trashmetadata.h
     src/timelinemetadata.h
     src/cropentry.h
-    src/cropmetadata.h
-    src/cropmanager.h
+545:     src/cropmetadata.h
+546:     src/cropmanager.h
     src/cropimageview.h
     src/reviewitemwidget.h
     src/reviewslidesdialog.h
@@ -753,7 +753,7 @@ if(AUTOSLIDES_REGION_TESTS)
     target_link_libraries(AutoSlides_editmarks_xml PRIVATE Qt6::Core)
     target_compile_features(AutoSlides_editmarks_xml PRIVATE cxx_std_17)
     add_test(NAME editmarks_xml COMMAND AutoSlides_editmarks_xml)
-    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks editsegments streamactivity hybridcapture)
+    foreach(test motionplan smartcopyplan decodecoverage autocontent editmarks editsegments streamactivity hybridcapture smartcopy_v3)
         add_executable(AutoSlides_${test} tests/${test}_test.cpp)
         target_include_directories(AutoSlides_${test} PRIVATE src)
         target_compile_features(AutoSlides_${test} PRIVATE cxx_std_17)
