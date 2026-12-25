@@ -313,7 +313,7 @@ MainWindow::MainWindow(QWidget *parent)
     updateControlButtons();
     updateQueueTable();
 
-    setWindowTitle("AutoSlides Extractor v2.3.3");
+    setWindowTitle(QStringLiteral("AutoSlides Extractor v") + QCoreApplication::applicationVersion());
     for (auto* label : {m_analysisAreaLabel, m_mlModelInfoLabel,
                         m_frameExtractionPercentLabel, m_slideProcessingPercentLabel})
         label->setProperty("_aseDynamic", true);
@@ -461,17 +461,17 @@ void MainWindow::setupVideoInputSection()
     layout->setContentsMargins(8, 6, 8, 6);
     layout->setSpacing(8);
     auto* videoRow = new QHBoxLayout;
+    videoRow->setSpacing(6);
     m_addVideosButton = new QPushButton("Add Videos", m_leftPanel);
     m_removeVideoButton = new QPushButton("Remove Selected", m_leftPanel);
-    videoRow->addWidget(m_addVideosButton, 1);
-    videoRow->addWidget(m_removeVideoButton, 1);
-    layout->addLayout(videoRow);
-    auto* areaRow = new QHBoxLayout;
-    m_analysisAreaButton = new QPushButton("Set Analysis Areas...", m_leftPanel);
+    m_analysisAreaButton = new QPushButton("Analysis Areas", m_leftPanel);
+    m_analysisAreaButton->setToolTip("Select screen zones to include or exclude from slide detection and motion analysis.");
     m_analysisAreaLabel = new QLabel("Select a video", m_leftPanel);
-    areaRow->addWidget(m_analysisAreaButton);
-    areaRow->addWidget(m_analysisAreaLabel, 1);
-    layout->addLayout(areaRow);
+    videoRow->addWidget(m_addVideosButton);
+    videoRow->addWidget(m_removeVideoButton);
+    videoRow->addWidget(m_analysisAreaButton);
+    videoRow->addWidget(m_analysisAreaLabel, 1);
+    layout->addLayout(videoRow);
     auto* modeRow=new QHBoxLayout;
     modeRow->addWidget(new QLabel("On Start",m_videoInputGroup));
     m_captureMode=new QComboBox(m_videoInputGroup);
@@ -695,10 +695,9 @@ void MainWindow::setupStatusSection()
 void MainWindow::setupPostProcessingSection()
 {
     m_postProcessingGroup = new QGroupBox("Post-Processing", m_rightPanel);
-    m_postProcessingGroup->setMinimumHeight(180);  // Ensure enough height for all content
     QVBoxLayout* layout = new QVBoxLayout(m_postProcessingGroup);
-    layout->setContentsMargins(8, 6, 8, 6);
-    layout->setSpacing(8);
+    layout->setContentsMargins(8, 4, 8, 4);
+    layout->setSpacing(4);
 
     // First row: Enable Post-Processing, Manual Post-Processing
     QHBoxLayout* topButtonLayout = new QHBoxLayout();
@@ -759,25 +758,14 @@ void MainWindow::setupPostProcessingSection()
 #endif
     layout->addWidget(m_enableMLClassificationCheckBox);
 
-    QLabel* mlHelpLabel = new QLabel("Use AI model to classify and remove non-slide images. AI can make mistakes.", m_rightPanel);
+    QLabel* mlHelpLabel = new QLabel("AI model moves frames it considers unnecessary to Trash (can be undone).", m_rightPanel);
     mlHelpLabel->setWordWrap(true);
     mlHelpLabel->setStyleSheet("color: #666; font-size: 11px; margin-left: 20px;");
     layout->addWidget(mlHelpLabel);
 
-    // Configuration instructions
-    QLabel* mlConfigLabel = new QLabel("You can download the latest model from: "
-                                       "<a href=\"https://github.com/bit-admin/slide-classifier/releases\">GitHub Release</a>",
-                                       m_rightPanel);
-    mlConfigLabel->setWordWrap(true);
-    mlConfigLabel->setOpenExternalLinks(true);
-    mlConfigLabel->setStyleSheet("color: #555; font-size: 11px; margin-left: 20px;");
-    layout->addWidget(mlConfigLabel);
-
-    // Model info label
+    // Keep model info widget instantiated for Settings/status updates, but hidden on main screen.
     m_mlModelInfoLabel = new QLabel(m_rightPanel);
-    m_mlModelInfoLabel->setWordWrap(true);
-    m_mlModelInfoLabel->setStyleSheet("color: #888; font-size: 10px; margin-left: 20px; font-style: italic;");
-    layout->addWidget(m_mlModelInfoLabel);
+    m_mlModelInfoLabel->hide();
     updateMLModelInfo();
 
     m_rightLayout->addWidget(m_postProcessingGroup, 0);  // No vertical stretch - fixed height
