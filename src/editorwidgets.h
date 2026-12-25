@@ -83,9 +83,13 @@ struct Widgets {
         playbackRow->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(controlPanel);
         play = button(playbackRow, UILanguage::text("Play"));
-        play->setToolTip(UILanguage::text("Play (Space)"));
+        play->setToolTip(UILanguage::russian()
+            ? QStringLiteral("Воспроизвести (Пробел)")
+            : QStringLiteral("Play (Space)"));
         pause = button(playbackRow, UILanguage::text("Pause"));
-        pause->setToolTip(UILanguage::text("Pause playback (Space)"));
+        pause->setToolTip(UILanguage::russian()
+            ? QStringLiteral("Пауза (Пробел)")
+            : QStringLiteral("Pause playback (Space)"));
         // Marker navigation belongs to the edit toolbar below, not here.
         back = button(playbackRow, QStringLiteral("◀"));
         forward = button(playbackRow, QStringLiteral("▶"));
@@ -141,7 +145,9 @@ struct Widgets {
         cutTrack = new Timeline(review.output, duration, QColor("#369268"), &dialog);
         cutTrack->setAccessibleName(UILanguage::text("Final video timeline"));
         cutTrack->points=&review.editMarkers;
-        cutTrack->setToolTip(UILanguage::text("Click to select. Double-click to cut or restore. Drag a marker to move it. Hold Shift and drag to select a range."));
+        cutTrack->setToolTip(UILanguage::russian()
+            ? QStringLiteral("двойной щелчок - вырезает фрагмент или возвращает его\nзажатые Shift + ЛКМ - позволяют выделить фрагмент мышью")
+            : QStringLiteral("double-click - cut or restore fragment\nShift + drag - select fragment with mouse"));
         // Keep the entire selected time range readable, even after wheel zoom.
         // Its width must not stretch the row of editing buttons.
         selectionLabel =new QLabel(&dialog);
