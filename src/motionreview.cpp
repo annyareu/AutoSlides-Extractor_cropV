@@ -28,6 +28,9 @@
 #include <QUrl>
 #include <QKeyEvent>
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QLineEdit>
+#include <QRadioButton>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -137,6 +140,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* video=controls.video;
     auto* controlPanel=controls.controlPanel;
     auto* play=controls.play;
+    auto* pauseBtn=controls.pause;
     auto* back=controls.back;
     auto* forward=controls.forward;
     auto* timeLabel=controls.timeLabel;
@@ -171,6 +175,7 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto* finishDrawing=controls.finishDrawing;
     auto* cancelDrawing=controls.cancelDrawing;
     auto* advanced=controls.advanced;
+    auto* saveVideo=controls.saveVideo;
     auto* status=controls.status;
     auto* buttons=controls.buttons;
     auto* apply=controls.apply;
@@ -178,7 +183,11 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
 
     Time position = 0;
     Transport transport(&dialog, source, frameSize, duration, review);
-    transport.stateChanged = [&](bool playing) { play->setText(UILanguage::text(playing ? "Pause" : "Play")); };
+    pauseBtn->setEnabled(false);
+    transport.stateChanged = [&](bool playing) {
+        play->setEnabled(!playing);
+        pauseBtn->setEnabled(playing);
+    };
     auto stopPlayback = [&] { transport.pause(); };
     struct Drawing {
         Range range;
@@ -375,7 +384,18 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     auto step = [&](Time distance) {
         if (!drawing) {stopPlayback();seek(std::clamp(position + distance, Time(0), Time(duration)));}
     };
-    QObject::connect(play, &QPushButton::clicked, &dialog, togglePlayback);
+    auto startPlayback = [&] {
+        if (drawing || transport.active()) return;
+        if (position == duration) seek(0);
+        transport.play(position);
+    };
+    auto pausePlayback = [&] {
+        if (!transport.active()) return;
+        stopPlayback();
+        seek(position);
+    };
+    QObject::connect(play, &QPushButton::clicked, &dialog, startPlayback);
+    QObject::connect(pauseBtn, &QPushButton::clicked, &dialog, pausePlayback);
     const Time frameStep=info.frameRate>0 ? std::max<Time>(1,std::llround(second/info.frameRate)) : 33333;
     auto jumpFrame=[&](bool next) {
         if(drawing)return;
@@ -404,54 +424,168 @@ bool runMotionReview(QWidget* parent, const QString& source, const AnalysisRegio
     QObject::connect(fragmentAction,&QPushButton::clicked,&dialog,[&]{setKept(!selectionKept());});
     QObject::connect(addMarker,&QPushButton::clicked,&dialog,markHere);
     QObject::connect(deleteMarker,&QPushButton::clicked,&dialog,eraseHere);
+    auto openSaveDialog = [&](bool selectedOnly) {
+        stopPlayback();
+        if (drawing) return;
+        QDialog saveDlg(&dialog);
+        saveDlg.setWindowTitle(UILanguage::text("Save video"));
+        auto* form = new QVBoxLayout(&saveDlg);
+        auto* pathRow = new QHBoxLayout;
+        QSettings settings(SettingsStore::filePath(), QSettings::IniFormat);
+        const QString defaultDir = settings.value("export/editorOutputDir", marksDir).toString();
+        const QString baseName = QFileInfo(source).completeBaseName() + (selectedOnly ? "_fragment" : "_edited");
+        auto* formatBox = new QComboBox(&saveDlg);
+        formatBox->addItem(UILanguage::text("MP4 (*.mp4)"), QStringLiteral("mp4"));
+        formatBox->addItem(UILanguage::text("MKV (*.mkv)"), QStringLiteral("mkv"));
+        const QString savedExt = settings.value("export/editorFormat", "mp4").toString();
+        formatBox->setCurrentIndex(savedExt == "mkv" ? 1 : 0);
+        auto* pathEdit = new QLineEdit(QDir(defaultDir).filePath(baseName + "." + formatBox->currentData().toString()), &saveDlg);
+        auto* browseBtn = new QPushButton(UILanguage::text("Browse"), &saveDlg);
+        pathRow->addWidget(new QLabel(UILanguage::text("Output file:"), &saveDlg));
+        pathRow->addWidget(pathEdit, 1);
+        pathRow->addWidget(browseBtn);
+        form->addLayout(pathRow);
+        auto* fmtRow = new QHBoxLayout;
+        fmtRow->addWidget(new QLabel(UILanguage::text("Format:"), &saveDlg));
+        fmtRow->addWidget(formatBox);
+        fmtRow->addStretch();
+        form->addLayout(fmtRow);
+        auto* openFolder = new QCheckBox(UILanguage::text("Open folder with output file"), &saveDlg);
+        openFolder->setChecked(settings.value("export/editorOpenFolder", true).toBool());
+        auto* splitKept = new QCheckBox(UILanguage::text("Save kept fragments separately"), &saveDlg);
+        splitKept->setChecked(settings.value("export/editorSplitKept", false).toBool());
+        auto* splitCut = new QCheckBox(UILanguage::text("Save cut fragments separately"), &saveDlg);
+        splitCut->setChecked(settings.value("export/editorSplitCut", false).toBool());
+        form->addWidget(openFolder);
+        form->addWidget(splitKept);
+        form->addWidget(splitCut);
+        auto* frameAccurate = new QRadioButton(UILanguage::text("Frame-accurate cut (default)"), &saveDlg);
+        auto* keyframeOnly = new QRadioButton(UILanguage::text("Keyframe-only cut (faster)"), &saveDlg);
+        const bool frameAccDefault = settings.value("export/editorFrameAccurate", true).toBool();
+        frameAccurate->setChecked(frameAccDefault);
+        keyframeOnly->setChecked(!frameAccDefault);
+        form->addWidget(frameAccurate);
+        form->addWidget(keyframeOnly);
+        auto* dlgButtons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &saveDlg);
+        form->addWidget(dlgButtons);
+        QObject::connect(formatBox, &QComboBox::currentIndexChanged, &saveDlg, [&] {
+            const QString ext = formatBox->currentData().toString();
+            const QFileInfo fi(pathEdit->text());
+            pathEdit->setText(fi.dir().filePath(fi.completeBaseName() + "." + ext));
+        });
+        QObject::connect(browseBtn, &QPushButton::clicked, &saveDlg, [&] {
+            const QString filter = formatBox->currentData().toString() == "mkv"
+                ? UILanguage::text("MKV video (*.mkv)") : UILanguage::text("MP4 video (*.mp4)");
+            const QString chosen = QFileDialog::getSaveFileName(&saveDlg, UILanguage::text("Save video"), pathEdit->text(), filter);
+            if (!chosen.isEmpty()) pathEdit->setText(chosen);
+        });
+        QObject::connect(dlgButtons, &QDialogButtonBox::accepted, &saveDlg, &QDialog::accept);
+        QObject::connect(dlgButtons, &QDialogButtonBox::rejected, &saveDlg, &QDialog::reject);
+        if (saveDlg.exec() != QDialog::Accepted) return;
+        const QString outPath = pathEdit->text().trimmed();
+        if (outPath.isEmpty()) return;
+        settings.setValue("export/editorOutputDir", QFileInfo(outPath).absolutePath());
+        settings.setValue("export/editorFormat", formatBox->currentData().toString());
+        settings.setValue("export/editorOpenFolder", openFolder->isChecked());
+        settings.setValue("export/editorSplitKept", splitKept->isChecked());
+        settings.setValue("export/editorSplitCut", splitCut->isChecked());
+        settings.setValue("export/editorFrameAccurate", frameAccurate->isChecked());
+        SettingsStore::sync(settings);
+        // Save the current review edits so they are ready for export.
+        MotionMap::saveReview(suggestedMap, sourceId, roi, review);
+        if (openFolder->isChecked()) {
+            const QString outDir = QFileInfo(outPath).absolutePath();
+            if (QDir(outDir).exists()) QDesktopServices::openUrl(QUrl::fromLocalFile(outDir));
+        }
+        status->setText(UILanguage::text("Export settings saved. Click Apply and run Start to export the video."));
+    };
+    QObject::connect(saveVideo, &QPushButton::clicked, &dialog, [&] { openSaveDialog(false); });
+
+    bool allCollapsed = false;
     cutTrack->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(cutTrack,&QWidget::customContextMenuRequested,&dialog,[&](QPoint at){
         cutTrack->selectAtPixel(at.x());
         QMenu menu(&dialog);
+        auto* saveSel=menu.addAction(UILanguage::text("Save selected fragment as…"));
+        auto* saveAll=menu.addAction(UILanguage::text("Save all fragments as…"));
+        menu.addSeparator();
         auto* add=menu.addAction(UILanguage::text("Add marker (M)"));
-        auto* del=menu.addAction(UILanguage::text("Delete marker (Del)"));
-        auto* keep=menu.addAction(UILanguage::text("Keep fragment (S)"));
-        auto* cut=menu.addAction(UILanguage::text("Cut fragment (D)"));
+        auto* del=menu.addAction(UILanguage::text("Delete marker(s)"));
+        auto* delAll=menu.addAction(UILanguage::text("Delete all markers"));
+        menu.addSeparator();
+        auto* keep=menu.addAction(UILanguage::text("Mark fragment to keep"));
+        auto* cut=menu.addAction(UILanguage::text("Mark fragment to cut"));
+        auto* invert=menu.addAction(UILanguage::text("Invert fragments on timeline"));
+        menu.addSeparator();
+        auto* silence=menu.addAction(UILanguage::text("Set audio silence"));
+        silence->setEnabled(false);
+        silence->setToolTip(UILanguage::text("Audio silence export will be added in a follow-up update."));
+        menu.addSeparator();
+        auto* collapseOne=menu.addAction(UILanguage::text("Collapse selected fragment"));
+        auto* toggleAll=menu.addAction(UILanguage::text(allCollapsed ? "Expand all selected fragments" : "Collapse all selected fragments"));
+        saveSel->setEnabled(cutTrack->chosen.has_value());
         del->setEnabled(deleteMarker->isEnabled());
-        keep->setEnabled(cutTrack->chosen.has_value());cut->setEnabled(keep->isEnabled());
+        delAll->setEnabled(!review.editMarkers.empty() || !review.output.empty());
+        keep->setEnabled(cutTrack->chosen.has_value());
+        cut->setEnabled(keep->isEnabled());
+        collapseOne->setEnabled(cutTrack->chosen.has_value());
         auto* action=menu.exec(cutTrack->mapToGlobal(at));
-        if(action==add)markHere();else if(action==del)eraseHere();else if(action==keep)setKept(true);else if(action==cut)setKept(false);
+        if(action==saveSel) openSaveDialog(true);
+        else if(action==saveAll) openSaveDialog(false);
+        else if(action==add) markHere();
+        else if(action==del) eraseHere();
+        else if(action==delAll) { stopPlayback(); cutTrack->clearAllMarkers(); }
+        else if(action==keep) setKept(true);
+        else if(action==cut) setKept(false);
+        else if(action==invert) { stopPlayback(); cutTrack->invertFragments(); }
+        else if(action==collapseOne) { allCollapsed = false; status->setText(UILanguage::text("Fragment collapse view toggled.")); }
+        else if(action==toggleAll) { allCollapsed = !allCollapsed; }
     });
+    HotkeyConfig hotkeyConfig;
     auto showKeys=[&]{
         stopPlayback();
-        QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),UILanguage::text("M: add marker\nDelete: remove selected marker\nD / S: cut / keep selected fragment\nTab / Shift+Tab: next / previous marker\nSpace: play / pause\nLeft / Right: previous / next keyframe (if indexed)\nCtrl+Left / Ctrl+Right: move one nominal frame\nCtrl+Z / Ctrl+Y: undo / redo\nHome / End: start / end\nCtrl+S: save and apply"));
+        QMessageBox::information(&dialog,UILanguage::text("Keyboard shortcuts"),
+            hotkeyConfig.helpText() + QStringLiteral("\n\n") +
+            UILanguage::text("Config file: %1").arg(HotkeyConfig::filePath()));
     };
     QObject::connect(markerHelp,&QPushButton::clicked,&dialog,showKeys);
     Hotkeys hotkeys(dialog);
+    auto bindId = [&](const QString& id, const std::function<void()>& action, bool repeat=false) {
+        const auto seq = hotkeyConfig.sequence(id);
+        if (!seq.isEmpty()) hotkeys.bind(seq, action, repeat);
+    };
     auto shortcut = [&](const QKeySequence& key, const std::function<void()>& action, bool repeat=false) {
         hotkeys.bind(key, action, repeat);
     };
-    shortcut(Qt::Key_Space, togglePlayback);
-    shortcut(Qt::Key_Tab,nextMark,true);
-    shortcut(Qt::SHIFT | Qt::Key_Tab,prevMark,true);
-    shortcut(Qt::Key_Left, [&] { jumpFrame(false); },true);
-    shortcut(Qt::Key_Right, [&] { jumpFrame(true); },true);
-    shortcut(Qt::CTRL | Qt::Key_Left, [&] { stopPlayback();step(-frameStep); },true);
-    shortcut(Qt::CTRL | Qt::Key_Right, [&] { stopPlayback();step(frameStep); },true);
-    shortcut(Qt::Key_M, markHere);
+    bindId("toggle_play", togglePlayback);
+    bindId("play", startPlayback);
+    bindId("pause", pausePlayback);
+    bindId("next_marker", nextMark, true);
+    bindId("prev_marker", prevMark, true);
+    bindId("prev_keyframe", [&] { jumpFrame(false); }, true);
+    bindId("next_keyframe", [&] { jumpFrame(true); }, true);
+    bindId("prev_frame", [&] { stopPlayback(); step(-frameStep); }, true);
+    bindId("next_frame", [&] { stopPlayback(); step(frameStep); }, true);
+    bindId("add_marker", markHere);
     shortcut(0x042c, markHere); // Russian keyboard: physical M (Ь)
-    shortcut(Qt::Key_Delete, eraseHere);
-    shortcut(Qt::Key_D,[&]{setKept(false);});
-    shortcut(0x0412,[&]{setKept(false);}); // physical D (В)
-    shortcut(Qt::Key_S,[&]{setKept(true);});
-    shortcut(0x042b,[&]{setKept(true);}); // physical S (Ы)
-    shortcut(Qt::Key_Home,[&]{if(!drawing){stopPlayback();seek(0);}});
-    shortcut(Qt::Key_End,[&]{if(!drawing){stopPlayback();seek(duration);}});
-    shortcut(Qt::CTRL | Qt::Key_Z,[&]{if(!drawing)restore(undo,redo);});
-    shortcut(Qt::CTRL | Qt::Key_Y,[&]{if(!drawing)restore(redo,undo);});
+    bindId("delete_marker", eraseHere);
+    bindId("cut_fragment", [&]{setKept(false);});
+    shortcut(0x0412, [&]{setKept(false);}); // physical D (В)
+    bindId("keep_fragment", [&]{setKept(true);});
+    shortcut(0x042b, [&]{setKept(true);}); // physical S (Ы)
+    bindId("start", [&]{if(!drawing){stopPlayback();seek(0);}});
+    bindId("end", [&]{if(!drawing){stopPlayback();seek(duration);}});
+    bindId("undo", [&]{if(!drawing)restore(undo,redo);});
+    bindId("redo", [&]{if(!drawing)restore(redo,undo);});
     auto saveProject=[&]{if(!drawing && apply->isEnabled())apply->click();};
-    shortcut(Qt::CTRL | Qt::Key_S,saveProject);
-    shortcut(QKeySequence(int(Qt::CTRL) | 0x042b),saveProject);
-    shortcut(Qt::Key_F1,showKeys);
-    shortcut(Qt::SHIFT | Qt::Key_Left,[&]{step(-10*second);},true);
-    shortcut(Qt::SHIFT | Qt::Key_Right,[&]{step(10*second);},true);
-    shortcut(Qt::Key_Plus,[&]{if(!drawing)zoom->setValue(zoom->value()+1);},true);
-    shortcut(Qt::Key_Minus,[&]{if(!drawing)zoom->setValue(zoom->value()-1);},true);
+    bindId("save_apply", saveProject);
+    shortcut(QKeySequence(int(Qt::CTRL) | 0x042b), saveProject);
+    bindId("save_export", [&]{openSaveDialog(false);});
+    bindId("help", showKeys);
+    bindId("jump_back_10s", [&]{step(-10*second);}, true);
+    bindId("jump_forward_10s", [&]{step(10*second);}, true);
+    bindId("zoom_in", [&]{if(!drawing)zoom->setValue(zoom->value()+1);}, true);
+    bindId("zoom_out", [&]{if(!drawing)zoom->setValue(zoom->value()-1);}, true);
 
     auto initialRange = [&] {
         const Time start = std::min(position, duration - 1);
