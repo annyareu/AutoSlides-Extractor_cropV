@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -79,5 +80,46 @@ private:
     std::string reason_;
     std::vector<double> pending_;
     std::vector<Issue> issues_;
+};
+
+inline std::vector<int64_t> normalizeExpectedTimestamps(std::vector<int64_t> timestamps,int64_t spanUs) {
+    timestamps.erase(std::remove_if(timestamps.begin(),timestamps.end(),
+        [spanUs](int64_t t){return t<0||(spanUs>0&&t>=spanUs);}),timestamps.end());
+    std::sort(timestamps.begin(),timestamps.end());
+    timestamps.erase(std::unique(timestamps.begin(),timestamps.end()),timestamps.end());
+    return timestamps;
+}
+// Matches decoded microsecond timestamps against sorted unique packet timestamps.
+// Tolerates small rounding / B-frame reorder / VFR duplicate differences and
+// reports unmatched expected timestamps so callers can retain them conservatively
+// instead of aborting on harmless container/tail drift.
+class TimestampMatcher {
+public:
+    explicit TimestampMatcher(std::vector<int64_t> expectedUs,int64_t toleranceUs=2000)
+        :expected_(std::move(expectedUs)),tolerance_(toleranceUs){}
+    bool observe(int64_t t,std::vector<int64_t>* skippedOut=nullptr) {
+        while(index_<expected_.size()&&expected_[index_]<t-tolerance_) {
+            if(skippedOut)skippedOut->push_back(expected_[index_]);
+            ++index_;
+        }
+        if(index_<expected_.size()&&std::abs(expected_[index_]-t)<=tolerance_) {
+            ++index_;++matched_;return true;
+        }
+        return false;
+    }
+    void finish(std::vector<int64_t>* skippedOut=nullptr) {
+        while(index_<expected_.size()) {
+            if(skippedOut)skippedOut->push_back(expected_[index_]);
+            ++index_;
+        }
+    }
+    std::size_t expectedCount()const{return expected_.size();}
+    std::size_t matchedCount()const{return matched_;}
+    const std::vector<int64_t>& expected()const{return expected_;}
+private:
+    std::vector<int64_t> expected_;
+    int64_t tolerance_;
+    std::size_t index_=0;
+    std::size_t matched_=0;
 };
 }
