@@ -21,7 +21,7 @@
 #   PKG_CONFIG_PATH   - Paths to .pc files for pkg-config
 
 cmake_minimum_required(VERSION 3.16)
-project(AutoSlidesExtractor VERSION 2.3.4 LANGUAGES CXX)
+project(AutoSlidesExtractor VERSION 2.3.5 LANGUAGES CXX)
 
 # Enable resource compiler on Windows
 if(WIN32)
@@ -670,6 +670,17 @@ install(TARGETS AutoSlidesExtractor
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+if(WIN32)
+    install(FILES resources/editor_keys.json resources/qt.conf
+        DESTINATION resources)
+    install(FILES translations/ru.json
+        DESTINATION resources/translations)
+    install(FILES licenses/NOTICE.txt licenses/GPL-3.0.txt
+        DESTINATION resources/licenses)
+    install(FILES LICENSE
+        DESTINATION resources/licenses
+        RENAME LICENSE-MIT.txt)
+endif()
 
 # Linux desktop integration (also the AppDir layout used by installer/package-linux.sh)
 if(UNIX AND NOT APPLE)
