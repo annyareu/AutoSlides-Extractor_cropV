@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Included by gui_layout_test.cpp after the English regression tests.
 #include "cropimageview.h"
@@ -145,7 +145,7 @@ static bool check(QApplication& app, const QDir& dir)
     CHECK(metrics.horizontalAdvance(mode->currentText()) < mode->width());
     CHECK(capture(window, dir, "main"));
 
-    CHECK(openDialog(window, "Set Analysis Areas...", [&](QDialog& areas) {
+    CHECK(openDialog(window, "Analysis Areas", [&](QDialog& areas) {
         auto* time = areas.findChild<QDoubleSpinBox*>();
         auto* view = areas.findChild<CropImageView*>();
         auto* list = areas.findChild<QListWidget*>();
@@ -183,7 +183,7 @@ static bool check(QApplication& app, const QDir& dir)
             replace->click();
             return true;
         }));
-        auto* apply = button(editor, "Save and apply (Ctrl+S)");
+        auto* apply = button(editor, "Apply");
         CHECK(apply && apply->isEnabled());
         CHECK(capture(editor, dir, "editor"));
         apply->click();

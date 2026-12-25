@@ -64,7 +64,7 @@ static bool checkVideoEditor(const QString& captureDir)
             if(w->accessibleName()=="Original motion timeline") motion=w;
             if(w->accessibleName()=="Original motion selection") motionMode=qobject_cast<QComboBox*>(w);
             if(auto* button=qobject_cast<QPushButton*>(w)) {
-                if(button->text()=="Save and apply (Ctrl+S)") apply=button;
+                if(button->text()=="Apply") apply=button;
                 if(button->text()=="Add marker (M)") add=button;
                 if(button->text()=="Delete marker (Del)") remove=button;
                 if(button->text()=="Adjust motion…") details=button;
@@ -204,7 +204,7 @@ static bool checkVideoEditor(const QString& captureDir)
         auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if(!dialog)return;
         for(auto* button:dialog->findChildren<QPushButton*>()) {
-            if(button->text()=="Save and apply (Ctrl+S)") { button->click(); return; }
+            if(button->text()=="Apply") { button->click(); return; }
         }
         dialog->reject();
     });
