@@ -114,6 +114,27 @@ public:
         changed();
     }
 
+    void clearAllMarkers()
+    {
+        if (!points) return;
+        if (points->empty() && marks_.empty()) return;
+        if (beforeEdit) beforeEdit();
+        points->clear();
+        marks_.clear();
+        clearChoice();
+        changed();
+        update();
+    }
+
+    void invertFragments()
+    {
+        if (!points) return;
+        if (beforeEdit) beforeEdit();
+        marks_ = EditSegments::complement(marks_, duration_);
+        changed();
+        update();
+    }
+
     void jump(bool forward)
     {
         if (points) {
@@ -267,6 +288,13 @@ protected:
         if (!points && !showMarks_) return;
         const int px = qRound(event->position().x());
         if (!dragging_ && std::abs(px - pressedX_) < 4) return;
+        // On the final video timeline, creating a new range selection requires Shift+drag
+        // so normal clicks/drags never create accidental selections. Moving an existing
+        // marker boundary still works without Shift.
+        if (points && !(picked && *picked > 0 && *picked < duration_) &&
+            !(event->modifiers() & Qt::ShiftModifier)) {
+            return;
+        }
         const Time target = time(px);
         Range range{std::min(origin_, target), std::max(origin_, target)};
         if(points && picked && *picked>0 && *picked<duration_) {
