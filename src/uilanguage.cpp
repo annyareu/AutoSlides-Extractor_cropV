@@ -35,6 +35,7 @@ public:
     {
         loadFile(QStringLiteral(":/translations/ru.json"));
         loadFile(QCoreApplication::applicationDirPath() + "/translations/ru.json");
+        loadFile(QCoreApplication::applicationDirPath() + "/resources/translations/ru.json");
         // System Qt catalog covers standard file dialogs and context menus
         // when installed. Our JSON also carries the common standard buttons.
         if (!qt.load("qtbase_ru", QCoreApplication::applicationDirPath() + "/translations"))

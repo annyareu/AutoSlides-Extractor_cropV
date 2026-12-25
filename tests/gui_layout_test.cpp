@@ -34,7 +34,7 @@ static bool checkButtons(MainWindow& window)
           && mode->itemText(2) == "Apply saved edits");
     CHECK(mode->height() >= mode->minimumSizeHint().height());
     CHECK(input->rect().contains(QRect(mode->mapTo(input, QPoint()), mode->size())));
-    const QStringList expected{"Add Videos", "Remove Selected", "Set Analysis Areas...",
+    const QStringList expected{"Add Videos", "Remove Selected", "Analysis Areas",
                                "Video Editor...", "Scenarios..."};
     QStringList seen;
     for (auto* button : input->findChildren<QPushButton*>()) {
